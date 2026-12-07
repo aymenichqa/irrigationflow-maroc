@@ -1,0 +1,81 @@
+# Services de base du projet : le journal d'événements Kafka et la base PostgreSQL.
+#
+# Les services sont rangés par profils pour ne pas saturer la mémoire d'un portable :
+#   core     -> Kafka et PostgreSQL (toujours nécessaires)
+#   spark    -> à venir
+#   airflow  -> à venir
+#   bi       -> à venir
+#
+# Le fichier .env contient COMPOSE_PROFILES=core, donc un simple
+#   docker compose -f infra/docker-compose.yml up -d
+# démarre uniquement le socle.
+
+name: irrigationflow
+
+services:
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: irrigationflow-kafka
+    profiles: ["core"]
+    ports:
+      # 9092 : accès depuis le PC (nos scripts Python)
+      - "9092:9092"
+    environment:
+      # Kafka en mode KRaft : le courtier est aussi le contrôleur, pas de Zookeeper.
+      CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+
+      # Trois canaux d'écoute. Séparer "extérieur" et "intérieur" évite de devoir
+      # tout reconfigurer quand Spark tournera dans un conteneur (étape 6).
+      KAFKA_LISTENERS: EXTERNAL://0.0.0.0:9092,INTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      # Chaque canal déclaré ci-dessus doit aussi être annoncé : Kafka 3.9 refuse
+      # un canal resté sur 0.0.0.0. D'où le troisième, réservé au contrôleur.
+      KAFKA_ADVERTISED_LISTENERS: EXTERNAL://localhost:9092,INTERNAL://kafka:29092,CONTROLLER://kafka:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: EXTERNAL:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+      # Un seul nœud : chaque topic est répliqué une seule fois.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    volumes:
+      # Les messages survivent à un arrêt/relance des conteneurs.
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: irrigationflow-postgres
+    profiles: ["core"]
+    ports:
+      # 5433 côté PC : le port 5432 est déjà utilisé par un PostgreSQL installé
+      # sur cette machine. Nos scripts se connectent donc sur localhost:5433.
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-irrigation}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-irrigationflow}
+    # wal_level=logical : sans ce réglage, Debezium ne pourra pas lire les
+    # changements de la table des parcelles à l'étape 5. On le met dès maintenant.
+    command: ["postgres", "-c", "wal_level=logical"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-irrigation} -d ${POSTGRES_DB:-irrigationflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  kafka-data:
+  postgres-data:

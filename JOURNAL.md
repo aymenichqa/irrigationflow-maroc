@@ -23,3 +23,14 @@ Un court bloc à remplir à la fin de chaque étape. Il nous servira de base pou
 - **Ce qui m'a bloqué / comment on l'a réglé** : rien pour l'instant. L'API renvoie une liste de valeurs par variable, d'où la conversion en tableau avec pandas.
 - **Commande ou requête pour le vérifier** : `py -3 src/ingestion/open_meteo_casablanca.py` (ou `python src/ingestion/open_meteo_casablanca.py`). On doit voir 720 heures x 7 colonnes, 0 valeur manquante, et 5 lignes horaires du 1er novembre 2025. Au deuxième lancement, le script affiche `Lecture du cache` : il ne rappelle pas l'API.
 - **Résultat observé** : 720 heures, 0 valeur manquante, températures autour de 18 °C la nuit, pluie à 0 mm, ET0 à 0 mm la nuit, humidité du sol à 0,091. Fichier de cache : `data/cache/casablanca_2025-11-01_2025-11-30.json`.
+
+### Étape 2 : docker-compose minimal, Kafka + PostgreSQL
+
+- **Ce qu'on a fait** : `infra/docker-compose.yml` avec deux services rangés dans le profil `core` : Kafka 3.9.0 en mode KRaft (sans Zookeeper) et PostgreSQL 16. Volumes nommés pour conserver les données, `healthcheck` sur les deux. `.env` créé à partir de `.env.example`. Script `src/ingestion/test_kafka.py` qui crée le topic `meteo.raw`, y envoie une mesure d'exemple, puis la relit depuis le début du topic.
+- **Pourquoi** : Kafka est le tuyau par lequel passeront toutes les mesures météo et les changements de parcelles ; PostgreSQL gardera les parcelles puis servira les dashboards. Avant d'y déverser des millions de messages (étape 3), on prouve sur un seul message que l'écriture et la relecture fonctionnent.
+- **Ce que j'ai compris** (avec mes mots) : *(à compléter par moi après relecture du script)*
+- **Ce qui m'a bloqué / comment on l'a réglé** : trois points. 1) Kafka refusait de démarrer avec `advertised.listeners cannot use the nonroutable meta-address 0.0.0.0` : le canal `CONTROLLER` était déclaré dans les canaux d'écoute sans être annoncé, il gardait donc `0.0.0.0`. Réglé en annonçant aussi `CONTROLLER://kafka:9093`. 2) Le port 5432 est déjà occupé par un PostgreSQL installé sur le PC : PostgreSQL est exposé sur 5433. 3) Compose ne lit pas le `.env` de la racine quand le fichier compose est dans `infra/` : on ajoute `--env-file .env` à toutes les commandes.
+- **Commande ou requête pour la vérifier** :
+  `docker compose --env-file .env -f infra/docker-compose.yml up -d` puis `py -3 src/ingestion/test_kafka.py`.
+  Les deux conteneurs doivent être `healthy`, et le script doit afficher `Message envoye`, `Message relu` puis `OK`.
+- **Résultat observé** : les deux conteneurs sont passés `healthy` en une trentaine de secondes. `SHOW wal_level;` répond `logical` (nécessaire pour Debezium à l'étape 5). Le script a créé le topic `meteo.raw`, envoyé le message en partition 0 offset 1 et l'a relu à l'identique. `kafka-get-offsets` confirme `meteo.raw:0:2` après deux essais.
