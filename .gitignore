@@ -1,0 +1,17 @@
+# Données lourdes (le cache se régénère avec les scripts d'ingestion)
+data/cache/*
+!data/cache/.gitkeep
+# Python
+__pycache__/
+*.pyc
+.venv/
+.env
+# Docker / Spark / Delta
+infra/volumes/
+spark-warehouse/
+metastore_db/
+derby.log
+# Divers
+.DS_Store
+.idea/
+.vscode/
