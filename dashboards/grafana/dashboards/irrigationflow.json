@@ -1,0 +1,187 @@
+{
+  "uid": "irrigationflow",
+  "title": "IrrigationFlow Maroc - monitoring",
+  "tags": ["irrigation", "meteo", "maroc"],
+  "timezone": "Africa/Casablanca",
+  "schemaVersion": 39,
+  "refresh": "1m",
+  "time": { "from": "now-2y", "to": "now" },
+  "annotations": { "list": [] },
+  "editable": true,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Parcelles en alerte",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "rawSql": "SELECT COUNT(*) AS \"alertes\" FROM service.alertes",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "red" } },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Points de grille suivis",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "rawSql": "SELECT COUNT(DISTINCT point_id) AS \"points\" FROM service.meteo_journalier",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Régions couvertes",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "rawSql": "SELECT COUNT(DISTINCT region) AS \"regions\" FROM service.meteo_journalier",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "type": "text",
+      "title": "Source des données",
+      "gridPos": { "h": 4, "w": 8, "x": 12, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "Données météo : [Open-Meteo](https://open-meteo.com/), licence CC BY 4.0, usage non commercial.\n\nPipeline Kappa : Kafka -> Bronze -> Silver -> Gold -> PostgreSQL de service."
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Température et humidité du sol (moyenne nationale)",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "rawSql": "SELECT date AS time, AVG(temperature_moy) AS \"temperature\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "rawSql": "SELECT date AS time, AVG(humidite_sol_moy) * 100 AS \"humidite_sol_pct\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 8 } },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "none" }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Pluie et évapotranspiration (moyenne nationale)",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "rawSql": "SELECT date AS time, AVG(pluie_mm) AS \"pluie\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "rawSql": "SELECT date AS time, AVG(et0_mm) AS \"et0\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 8 } },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "none" }
+      }
+    },
+    {
+      "id": 7,
+      "type": "barchart",
+      "title": "Parcelles en alerte par région",
+      "gridPos": { "h": 9, "w": 8, "x": 0, "y": 13 },
+      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "rawSql": "SELECT region, COUNT(*) AS \"alertes\" FROM service.alertes GROUP BY region ORDER BY alertes DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "orientation": "horizontal", "showValue": "auto" }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Parcelles à irriguer en priorité",
+      "gridPos": { "h": 9, "w": 16, "x": 8, "y": 13 },
+      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "rawSql": "SELECT code_parcelle, region, culture, deficit_hydrique_7j, pluie_7j, humidite_sol_moy FROM service.alertes ORDER BY deficit_hydrique_7j DESC LIMIT 20",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "showHeader": true, "sortBy": [{ "displayName": "deficit_hydrique_7j", "desc": true }] }
+    }
+  ]
+}

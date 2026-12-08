@@ -1,14 +1,16 @@
-# Services de base du projet : le journal d'événements Kafka et la base PostgreSQL.
+# Services du projet, rangés par profils pour ne pas saturer la mémoire d'un portable.
 #
-# Les services sont rangés par profils pour ne pas saturer la mémoire d'un portable :
-#   core     -> Kafka et PostgreSQL (toujours nécessaires)
-#   spark    -> à venir
-#   airflow  -> à venir
-#   bi       -> à venir
+#   core     -> Kafka et PostgreSQL (toujours démarrés, sans profil)
+#   spark    -> conteneur Spark + Delta Lake (jobs Bronze, Silver, Gold, ML, export)
+#   cdc      -> Debezium / Kafka Connect (capture des changements de parcelles)
+#   ml       -> MLflow (suivi des expériences)
+#   airflow  -> orchestrateur
+#   bi       -> Superset (dashboards métier) et Grafana (monitoring)
 #
-# Le fichier .env contient COMPOSE_PROFILES=core, donc un simple
-#   docker compose -f infra/docker-compose.yml up -d
-# démarre uniquement le socle.
+# Le fichier .env contient COMPOSE_PROFILES=core : un simple
+#   docker compose --env-file .env -f infra/docker-compose.yml up -d
+# démarre seulement le socle. Pour un autre groupe :
+#   docker compose --env-file .env -f infra/docker-compose.yml --profile cdc up -d
 
 name: irrigationflow
 
@@ -16,35 +18,28 @@ services:
   kafka:
     image: apache/kafka:3.9.0
     container_name: irrigationflow-kafka
-    profiles: ["core"]
     ports:
-      # 9092 : accès depuis le PC (nos scripts Python)
+      # 9092 : accès depuis le PC (scripts Python)
       - "9092:9092"
     environment:
-      # Kafka en mode KRaft : le courtier est aussi le contrôleur, pas de Zookeeper.
       CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
 
-      # Trois canaux d'écoute. Séparer "extérieur" et "intérieur" évite de devoir
-      # tout reconfigurer quand Spark tournera dans un conteneur (étape 6).
+      # Trois canaux : extérieur (PC), intérieur (conteneurs) et contrôleur.
       KAFKA_LISTENERS: EXTERNAL://0.0.0.0:9092,INTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
-      # Chaque canal déclaré ci-dessus doit aussi être annoncé : Kafka 3.9 refuse
-      # un canal resté sur 0.0.0.0. D'où le troisième, réservé au contrôleur.
       KAFKA_ADVERTISED_LISTENERS: EXTERNAL://localhost:9092,INTERNAL://kafka:29092,CONTROLLER://kafka:9093
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: EXTERNAL:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
 
-      # Un seul nœud : chaque topic est répliqué une seule fois.
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
     volumes:
-      # Les messages survivent à un arrêt/relance des conteneurs.
       - kafka-data:/var/lib/kafka/data
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
@@ -56,26 +51,164 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: irrigationflow-postgres
-    profiles: ["core"]
     ports:
-      # 5433 côté PC : le port 5432 est déjà utilisé par un PostgreSQL installé
-      # sur cette machine. Nos scripts se connectent donc sur localhost:5433.
+      # 5433 côté PC : le port 5432 est déjà utilisé par un PostgreSQL local.
       - "5433:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-irrigation}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
       POSTGRES_DB: ${POSTGRES_DB:-irrigationflow}
-    # wal_level=logical : sans ce réglage, Debezium ne pourra pas lire les
-    # changements de la table des parcelles à l'étape 5. On le met dès maintenant.
+    # wal_level=logical : nécessaire à Debezium (CDC de la table parcelles).
     command: ["postgres", "-c", "wal_level=logical"]
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # Création des bases annexes au premier démarrage (Airflow, Superset).
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-irrigation} -d ${POSTGRES_DB:-irrigationflow}"]
       interval: 10s
       timeout: 5s
       retries: 10
 
+  spark:
+    build: ./spark
+    image: irrigationflow-spark:latest
+    container_name: irrigationflow-spark
+    profiles: ["spark"]
+    # Le conteneur reste disponible : Airflow et nos scripts y soumettent les jobs.
+    command: ["bash", "-lc", "sleep infinity"]
+    environment:
+      HOME: /tmp
+      KAFKA_BOOTSTRAP: kafka:29092
+      LAKEHOUSE_PATH: /projet/lakehouse
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-irrigation}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-irrigationflow}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      PYSPARK_PYTHON: python3
+      # Great Expectations n'envoie pas de statistiques d'usage.
+      GX_ANALYTICS_ENABLED: "false"
+    volumes:
+      - ..:/projet
+    working_dir: /projet
+
+  debezium:
+    image: quay.io/debezium/connect:3.7
+    container_name: irrigationflow-debezium
+    profiles: ["cdc"]
+    ports:
+      # 8084 côté PC : le port 8083 est déjà utilisé par une autre application.
+      - "8084:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:29092
+      GROUP_ID: irrigationflow-connect
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_status
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      CONNECT_REST_ADVERTISED_HOST_NAME: debezium
+      CONNECT_PLUGIN_PATH: /kafka/connect
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.0
+    container_name: irrigationflow-mlflow
+    profiles: ["ml"]
+    ports:
+      # 5001 côté PC : le port 5000 est déjà utilisé par une autre application.
+      - "5001:5000"
+    command:
+      - mlflow
+      - server
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+      - --backend-store-uri
+      - sqlite:////mlflow/mlflow.db
+      - --default-artifact-root
+      - /mlflow/artifacts
+      # MLflow 3 refuse les en-têtes Host inconnus (protection DNS rebinding).
+      - --allowed-hosts
+      - mlflow:5000,localhost:5000,localhost:5001
+    volumes:
+      - mlflow-data:/mlflow
+
+  airflow:
+    build: ./airflow
+    image: irrigationflow-airflow:latest
+    container_name: irrigationflow-airflow
+    profiles: ["airflow"]
+    ports:
+      - "8080:8080"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-irrigation}:${POSTGRES_PASSWORD:-change_me}@postgres:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__FERNET_KEY: "aXJyaWdhdGlvbmZsb3ctZmVybmV0LWtleS1kZXYtMDA="
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+      _AIRFLOW_WWW_USER_USERNAME: admin
+      _AIRFLOW_WWW_USER_PASSWORD: irrigation
+      _AIRFLOW_WWW_USER_FIRSTNAME: Admin
+      _AIRFLOW_WWW_USER_LASTNAME: Irrigation
+      _AIRFLOW_WWW_USER_EMAIL: admin@irrigationflow.local
+    volumes:
+      # Le DAG doit pouvoir piloter les conteneurs Spark du compose.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ..:/projet
+      - ../src/orchestration/dags:/opt/airflow/dags
+      - airflow-logs:/opt/airflow/logs
+    command: ["bash", "-lc", "airflow db migrate && airflow standalone"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  superset:
+    build: ./superset
+    image: irrigationflow-superset:latest
+    container_name: irrigationflow-superset
+    profiles: ["bi"]
+    ports:
+      - "8088:8088"
+    environment:
+      SUPERSET_SECRET_KEY: "irrigationflow-secret-key-a-changer"
+      SUPERSET__SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://${POSTGRES_USER:-irrigation}:${POSTGRES_PASSWORD:-change_me}@postgres:5432/superset
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: irrigation
+      ADMIN_EMAIL: admin@irrigationflow.local
+    volumes:
+      - ./superset/start.sh:/app/start-irrigationflow.sh:ro
+    command: ["bash", "/app/start-irrigationflow.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana-oss:11.3.0
+    container_name: irrigationflow-grafana
+    profiles: ["bi"]
+    ports:
+      # 3001 côté PC : le port 3000 est déjà utilisé par une autre application.
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: irrigation
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ../dashboards/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../dashboards/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
 volumes:
   kafka-data:
   postgres-data:
+  mlflow-data:
+  grafana-data:
+  airflow-logs:
