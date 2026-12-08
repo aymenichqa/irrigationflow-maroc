@@ -15,3 +15,10 @@ derby.log
 .DS_Store
 .idea/
 .vscode/
+
+# Lakehouse local (données Delta, checkpoints, modèles)
+lakehouse/
+# Suivi MLflow local
+mlruns/
+# Logs de travail
+data/cache/*.log
