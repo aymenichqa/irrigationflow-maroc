@@ -17,7 +17,7 @@ derby.log
 .vscode/
 
 # Lakehouse local (données Delta, checkpoints, modèles)
-lakehouse/
+/lakehouse/
 # Suivi MLflow local
 mlruns/
 # Logs de travail

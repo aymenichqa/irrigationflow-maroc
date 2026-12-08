@@ -1,0 +1,54 @@
+{
+  "genere_le": "2026-12-08T16:15:32.071541+00:00",
+  "lignes_echantillon": 200000,
+  "regles_gx": [
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "temperature_c",
+      "succes": true
+    },
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "humidite_pct",
+      "succes": true
+    },
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "pluie_mm",
+      "succes": true
+    },
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "vent_kmh",
+      "succes": true
+    },
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "et0_mm",
+      "succes": true
+    },
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "humidite_sol",
+      "succes": true
+    },
+    {
+      "regle": "ExpectColumnValuesToNotBeNull",
+      "colonne": "temperature_c",
+      "succes": true
+    },
+    {
+      "regle": "ExpectColumnValuesToNotBeNull",
+      "colonne": "humidite_sol",
+      "succes": true
+    }
+  ],
+  "regles_spark_sur_toute_la_table": {
+    "lignes_lues": 5358528,
+    "doublons_retires": 0,
+    "lignes_valides": 5352929,
+    "lignes_rejetees": 5599
+  },
+  "succes_gx": true,
+  "succes_global": true
+}
