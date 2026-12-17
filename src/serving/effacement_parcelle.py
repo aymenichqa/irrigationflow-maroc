@@ -7,7 +7,7 @@ de Silver, de Gold, des alertes et de la base de service.
 
 Lancement :
     py -3 src/serving/effacement_parcelle.py --id 42
-    py -3 src/serving/effacement_parcelle.py --verifier 42
+    py -3 src/serving/effacement_parcelle.py --id 42 --verifier
 """
 
 import argparse
@@ -66,7 +66,9 @@ def verifier(identifiant: int) -> None:
             alertes = curseur.fetchone()[0]
     print(f"Parcelle {identifiant} : PostgreSQL source={source}, service={service}, alertes={alertes}")
     if source == 0 and service == 0 and alertes == 0:
-        print("Effacement propage jusqu'a la couche de service.")
+        print("Parcelle absente partout : effacement propage jusqu'a la couche de service.")
+    elif source == 1:
+        print("Parcelle presente dans la source et dans le service (etat normal avant effacement).")
     else:
         print("Effacement pas encore propage : relancer Bronze, Silver, Gold puis l'export.")
 

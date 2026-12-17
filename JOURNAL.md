@@ -136,3 +136,55 @@ Un court bloc à remplir à la fin de chaque étape. Il nous servira de base pou
 - **Ce qui m'a bloqué / comment on l'a réglé** : les premiers chiffres du rapport venaient d'un passage sur 36 points ; ils ont été remplacés par les mesures du passage complet sur 56 points.
 - **Commande ou requête pour le vérifier** : ouvrir `reports/rapport.md`, `reports/diapositives.md` et `reports/ml_metrics.json`.
 - **Résultat observé** : rapport et diapositives à jour avec les volumes finaux, les métriques ML réelles et les limites assumées.
+
+## Test à froid du 17 décembre 2026
+
+Redémarrage complet depuis des conteneurs arrêtés, pour vérifier que le projet
+repart de zéro et que tous les chiffres du rapport se retrouvent.
+
+### Étape 1 : inventaire
+- **Ce qu'on a fait** : relevé des images, versions, ports, mémoire et espace disque.
+- **Ce qui m'a bloqué / comment on l'a réglé** : rien. Docker dispose de 8 cœurs et de 15,4 Gio ; la machine a 31,6 Go de RAM et 357 Go libres. Le projet consomme environ 6 Go au repos et 9 Go en pointe.
+- **Résultat observé** : 8 images du projet déjà construites (Spark 3,2 Gio, Airflow 2,16 Gio, Superset 1,35 Gio, etc.), aucun conteneur en cours.
+
+### Étape 2 : arrêt complet
+- **Ce qu'on a fait** : vérification que tous les conteneurs du projet sont arrêtés et que les volumes sont intacts.
+- **Résultat observé** : les 8 conteneurs en `Exited (255)`, `docker ps` vide. Les volumes `irrigationflow_*` sont conservés. Aucun volume supprimé.
+
+### Étape 3 : redémarrage par groupes (chronométré)
+- **Ce qu'on a fait** : démarrage socle, spark, cdc+ml, airflow puis bi, avec chronométrage.
+- **Résultat observé** : socle 27 s, spark 3 s, cdc+ml 3 s, airflow 134 s, bi 50 s, total 217 s (3 min 37 s). Les conteneurs `mioevents-*` d'un autre projet tournaient sur 5432/8000/8090 sans conflit de port.
+
+### Étape 4 : santé des services
+- **Résultat observé** : Airflow 8080 = 200, Debezium 8084 = 200 (connecteur `parcelles-connector`), MLflow 5001 = 200, Superset 8088 = 200, Grafana 3001 = 200, PostgreSQL `accepting connections`, Kafka 3 partitions sur `meteo.raw`.
+
+### Étape 5 : vérification des données
+- **Ce qu'on a fait** : ajout de `src/lakehouse/verification.py` qui compte les lignes de chaque couche Delta et de chaque table de service.
+- **Résultat observé** : Kafka `meteo.raw` = 1 435 320 + 1 531 008 + 2 392 200 = 5 358 528 messages. Bronze météo 5 358 528, Silver 5 352 929, rejets 5 599, Silver parcelles 180, Gold journalier 223 272, indicateurs 668 640, features 668 640, cube 780, alertes 28, métriques 2. Service : mêmes volumes, `kpi_region` 9, `parcelles_alertees` 28. Écart relevé : `bronze.parcelles` et le topic `agri.parcelles` sont à 184 événements (180 + modification + effacement/rejeu), le rapport indiquait 181 : corrigé.
+
+### Étape 6 : pipeline Airflow
+- **Ce qu'on a fait** : `docker exec irrigationflow-airflow airflow dags test irrigationflow_pipeline 2025-12-01`.
+- **Résultat observé** : les 8 tâches passent en `success` : `verifier_spark`, `bronze_meteo`, `bronze_parcelles`, `silver_qualite`, `gold_indicateurs`, `ml_mlflow`, `export_postgres`, `verifier_rapport_qualite`. Durée mesurée : de 19:16:16 à 19:38:10, soit 21 min 54 s.
+
+### Étape 7 et 8 : dashboards et MLflow
+- **Ce qu'on a fait** : contrôle par API que Superset contient 6 graphiques (dont le nouveau bloc d'attribution Open-Meteo), que le dashboard 1 est publié, et lecture des runs MLflow.
+- **Résultat observé** : Superset 6 graphiques, dashboard publié ; MLflow 10 runs dans l'expérience `irrigationflow` après le re-run du DAG (5 paires : 2 de l'ancien passage à 36 points, 3 du jeu final à 56 points), dont le dernier couple qui correspond à `reports/ml_metrics.json` : régression logistique AUC 0,9187 / F1 0,8488, forêt aléatoire AUC 0,9463 / F1 0,8862. L'inspection visuelle des écrans reste à faire par l'utilisateur.
+
+### Étape 9 : effacement RGPD
+- **Ce qu'on a fait** : suppression de la parcelle 42 (`effacement_parcelle.py --id 42`), puis Bronze, Silver, Gold et export ; vérification ; réinsertion de la parcelle et nouveau pipeline.
+- **Résultat observé** : après suppression, Silver parcelles 179, `gold.features_ml` 664 660, `service.indicateurs_parcelles` 664 660, alertes 28, et `--verifier` renvoie source=0, service=0, alertes=0. Durée de la suppression et de sa propagation : 19:40:03 à 19:51:22, soit 11 min 19 s. Après réinsertion et pipeline : Bronze parcelles 187 événements, Silver 180, Gold 223 272 / 668 640 / 780 / 28, service 668 640, source 180 ; `--verifier` renvoie source=1, service=3980, alertes=0 et indique que la parcelle est présente (état normal).
+- **Ce qui m'a bloqué / comment on l'a réglé** : le runner de commandes a redémarré pendant la restauration, après Silver et avant Gold. Gold, l'export et les vérifications ont été relancés seuls. Le message de `--verifier` disait « effacement pas encore propagé » alors que la parcelle était simplement revenue : message corrigé en « parcelle présente (état normal avant effacement) ».
+
+### Étape 10 : rejeu Kappa
+- **Ce qu'on a fait** : changement temporaire du seuil `SEUIL_DEFICIT_MM` dans `src/lakehouse/gold.py` (25 -> 40 mm), relance de Gold et de l'export, relevé des chiffres, remise du seuil à 25 mm, nouvelle relance de Gold et de l'export.
+- **Résultat observé** : avec 40 mm, Gold produits 223 272 lignes journalières, 668 640 features, 780 lignes de cube et 0 alerte ; `service.alertes` tombe à 0. Durée : 20:10:07 à 20:15:35, soit 5 min 28 s. Après retour à 25 mm : 28 parcelles en alerte, `service.alertes` à 28 ; durée 20:16:04 à 20:21:14, soit 5 min 10 s. Aucun appel à Open-Meteo : le cache et Bronze suffisent. Le fichier `gold.py` est revenu à 25.0 (diff vide).
+- **Ce qui m'a bloqué / comment on l'a réglé** : rien.
+
+### Corrections faites pendant la phase de finalisation
+- `README.md` : ports 8084/5001/3001, 56 points, commande de vérification réelle, section « Démarrage rapide », section « Problèmes fréquents ». 
+- `reports/rapport.md` : tableau vide supprimé, 56 points précisés, métriques forêt alignées sur `ml_metrics.json` (0,9218 et 0,8867), nombre d'événements parcelles 184, schéma d'architecture ajouté.
+- `reports/schema_architecture.png` : schéma graphique généré depuis la description de `docs/architecture.md`.
+- `governance/README.md` : brouillon remplacé par un sommaire.
+- `dashboards/superset/provision.py` : bloc texte d'attribution Open-Meteo ajouté au dashboard.
+- `src/serving/effacement_parcelle.py` : message de vérification clarifié, docstring corrigée.
+- `src/lakehouse/verification.py` : nouveau script de contrôle des volumes.

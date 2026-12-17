@@ -130,6 +130,14 @@ def construire_position(graphiques):
             "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"},
         },
     }
+    position["ROW-2"]["children"].append("CHART-source")
+    position["CHART-source"] = {
+        "type": "CHART",
+        "id": "CHART-source",
+        "children": [],
+        "parents": ["ROOT_ID", "GRID_ID", "ROW-2"],
+        "meta": {"chartId": graphiques["source"], "width": 12, "height": 20},
+    }
     for cle, identifiant, largeur, hauteur in [
         ("alertes", graphiques["alertes"], 4, 40),
         ("pie", graphiques["pie"], 4, 40),
@@ -189,6 +197,19 @@ def main() -> None:
         client, "Scores des modeles", "table", dataset_modeles,
         {"query_mode": "raw", "all_columns": ["modele", "auc", "f1", "precision", "rappel"],
          "adhoc_filters": [], "row_limit": 10},
+    )
+
+    # Bloc texte d'attribution de la source (obligatoire, licence CC BY 4.0).
+    graphiques["source"] = creer_chart(
+        client, "Source des donnees", "markdown", dataset_alertes,
+        {
+            "markdown": (
+                "Données météo : [Open-Meteo](https://open-meteo.com/), "
+                "licence CC BY 4.0, usage non commercial. "
+                "Pipeline Kappa : Kafka, Bronze, Silver, Gold, PostgreSQL de service."
+            ),
+            "adhoc_filters": [],
+        },
     )
 
     dashboards = client.get("/api/v1/dashboard/")["result"]

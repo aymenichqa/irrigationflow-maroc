@@ -70,7 +70,7 @@ Tout tourne en Docker Compose local, avec des profils pour limiter la mémoire.
 
 - Docker Desktop avec au moins 8 Go de RAM alloués (16 Go conseillés).
 - Python 3.10 ou plus, avec `pip`.
-- Ports libres côté PC : 9092, 5433, 8080, 8083, 8088, 3000, 5000.
+- Ports libres côté PC : 9092, 5433, 8080, 8084, 5001, 8088, 3001.
 
 Le port PostgreSQL est **5433** car le port 5432 est souvent déjà occupé par
 une installation locale.
@@ -81,6 +81,33 @@ une installation locale.
 cp .env.example .env
 pip install -r requirements.txt
 ```
+
+## Démarrage rapide
+
+Depuis un PC où les images sont déjà construites (Docker Desktop démarré) :
+
+```bash
+cp .env.example .env                      # une seule fois
+pip install -r requirements.txt           # une seule fois
+
+# 1. Socle : Kafka + PostgreSQL (environ 30 s)
+docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
+
+# 2. Spark (environ 5 s)
+docker compose --env-file .env -f infra/docker-compose.yml --profile spark up -d spark
+
+# 3. Debezium + MLflow (environ 5 s)
+docker compose --env-file .env -f infra/docker-compose.yml --profile cdc --profile ml up -d debezium mlflow
+
+# 4. Airflow (environ 2 min, le plus lent)
+docker compose --env-file .env -f infra/docker-compose.yml --profile airflow up -d airflow
+
+# 5. Superset + Grafana (environ 1 min)
+docker compose --env-file .env -f infra/docker-compose.yml --profile bi up -d
+```
+
+Un démarrage à froid mesuré prend environ 3 min 40 s au total. Les URLs sont
+plus bas. Le guide de démonstration pas à pas est dans `docs/guide_demo.md`.
 
 ## Démarrage des services
 
@@ -113,15 +140,15 @@ docker compose --env-file .env -f infra/docker-compose.yml --profile airflow up 
 |---|---|---|
 | Kafka | `localhost:9092` | — |
 | PostgreSQL | `localhost:5433` | `irrigation` / voir `.env` |
-| Kafka Connect / Debezium | http://localhost:8083 | — |
-| MLflow | http://localhost:5000 | — |
+| Kafka Connect / Debezium | http://localhost:8084 | — |
+| MLflow | http://localhost:5001 | — |
 | Airflow | http://localhost:8080 | `admin` / `irrigation` |
 | Superset | http://localhost:8088 | `admin` / `irrigation` |
-| Grafana | http://localhost:3000 | `admin` / `irrigation` |
+| Grafana | http://localhost:3001 | `admin` / `irrigation` |
 
 ## Chaîne complète, étape par étape
 
-### 1. Télécharger la grille météo historique (60 points, 2015-2025)
+### 1. Télécharger la grille météo historique (grille de 60 points, 56 téléchargés, 2015-2025)
 
 ```bash
 py -3 src/ingestion/grille_maroc.py
@@ -216,12 +243,33 @@ py -3 src/serving/effacement_parcelle.py --id 42 --verifier
 # Nombre de messages dans le topic météo
 docker exec irrigationflow-kafka bash -c "cd /opt/kafka/bin && ./kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic meteo.raw"
 
-# Nombre de lignes Bronze
-bash infra/spark/run.sh -c "print(1)"   # remplacer par une requête Delta (voir docs)
+# Nombre de lignes par couche (Bronze, Silver, rejets, Gold)
+bash infra/spark/run.sh src/lakehouse/verification.py
 
 # Tables de service
 docker exec irrigationflow-postgres psql -U irrigation -d irrigationflow -c "SELECT count(*) FROM service.alertes;"
 ```
+
+## Problèmes fréquents
+
+- `port is already allocated` : un autre programme utilise le port. Vérifier
+  avec `netstat -ano | findstr :PORT` puis changer le port côté PC dans
+  `infra/docker-compose.yml`.
+- Compose ne lit pas `.env` : toujours ajouter `--env-file .env` avant
+  `-f infra/docker-compose.yml`.
+- Kafka reste `starting` : attendre la fin du formatage du journal, puis
+  regarder `docker logs irrigationflow-kafka`.
+- Debezium ne voit pas les changements : vérifier que `SHOW wal_level;`
+  répond `logical` et que le connecteur est `RUNNING`
+  (`py -3 src/ingestion/install_debezium.py --etat`).
+- Un job Spark échoue avec `Failed to find data source: kafka` : reconstruire
+  l'image Spark (`--profile spark build spark`).
+- MLflow répond `Invalid Host header` : le serveur doit autoriser l'hôte
+  `mlflow:5000` (déjà réglé dans `infra/docker-compose.yml`).
+- Le conteneur Spark n'est pas démarré : lancer
+  `docker compose --env-file .env -f infra/docker-compose.yml --profile spark up -d spark`.
+- Erreur `posthog.greatexpectations.io` dans les logs Spark : c'est la
+  télémétrie de Great Expectations, sans effet sur le résultat.
 
 ## Organisation du dépôt
 
@@ -251,8 +299,9 @@ non commercial. Attribution obligatoire dans le rapport et sur les dashboards.
 
 - Rétention Kafka par défaut (7 jours) : le rejeu complet doit être fait dans
   cette fenêtre, ou la rétention doit être augmentée.
-- La grille de 60 points donne une résolution spatiale grossière ; les
-  parcelles sont rattachées au point le plus proche.
+- La grille compte 60 points, dont 56 téléchargés (quota Open-Meteo) : la
+  résolution spatiale reste grossière, et les parcelles sont rattachées au
+  point le plus proche.
 - Les parcelles et les exploitants sont fictifs (jeu de démonstration).
 - Spark tourne en mode local dans un conteneur : le parallélisme est limité
   aux cœurs de la machine.

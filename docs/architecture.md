@@ -82,6 +82,6 @@ humidité du sol, mois, jour de l'année, culture, surface.
 
 ## Schéma
 
-Le schéma des composants et des flux est décrit ci-dessus. Une version
-graphique peut être exportée depuis ce fichier pour le rapport
-(`reports/schema_architecture.png` à produire avec diagrams.net ou équivalent).
+Le schéma des composants et des flux est décrit ci-dessus. La version
+graphique est dans `reports/schema_architecture.png` et reprise dans le
+rapport.

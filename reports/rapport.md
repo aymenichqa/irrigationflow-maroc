@@ -52,8 +52,9 @@ bilan hydrique d'une parcelle :
 ### 2.2 Grille et volume
 
 Les points sont répartis sur une grille de 10 latitudes × 6 longitudes, soit
-60 points couvrant le Maroc utile. Chaque point porte un identifiant stable
-(P01 à P60) et la région la plus proche.
+60 points qui couvrent le Maroc utile. Chaque point porte un identifiant stable
+(P01 à P60) et la région la plus proche. Le quota de l'API a limité le
+téléchargement à 56 points (P01 à P56), comme expliqué plus bas.
 
 Le téléchargement complet représente 95 688 heures par point. Les réponses
 sont mises en cache dans `data/cache/grille/` : un seul téléchargement suffit,
@@ -129,6 +130,11 @@ Gold --> PostgreSQL service --> Superset + Grafana
 Airflow orchestre l'ensemble
 ```
 
+Le schéma d'architecture ci-dessous reprend les composants, les flux et les
+trois couches du lakehouse.
+
+![Schéma d'architecture](schema_architecture.png)
+
 ## 4. Ingestion
 
 ### 4.1 Producteur de backfill
@@ -168,6 +174,31 @@ Debezium surveille la table `parcelles` avec le plugin `pgoutput` et
 Vérification effectuée : après une modification de culture, le topic est passé
 de 180 à 181 messages, et le connecteur est resté `RUNNING`.
 
+### 4.4 Parcours d'un message, de Kafka à la ligne Gold
+
+Pour rendre la chaîne concrète, voici ce que devient une mesure météo de P01
+un 1er janvier à 14 h.
+
+1. Le producteur publie un message JSON avec l'identifiant du point, les
+   coordonnées, la région, les six mesures, la source (`backfill` ou `live`)
+   et l'heure d'ingestion. La clé est `point_id`.
+2. Bronze garde le message brut (`raw_message`), le topic, la partition,
+   l'offset Kafka, la source et `ingestion_ts`, et ajoute les champs extraits.
+3. Silver supprime les doublons sur l'identifiant du message, contrôle les
+   plages physiques et envoie les lignes douteuses dans `rejected.meteo` avec
+   leur motif.
+4. Gold regroupe par point et par jour : `temperature_moy`, `humidite_moy`,
+   `pluie_mm`, `et0_mm`, `vent_moy`, `humidite_sol_moy`. Des fonctions de
+   fenêtre calculent ensuite `pluie_7j`, `pluie_30j`, `et0_7j`, le déficit
+   `deficit_hydrique_7j = et0_7j - pluie_7j` et l'écart de température
+   `anomalie_temp` par rapport à la moyenne des 30 jours.
+5. La cible regarde les 7 jours suivants (`pluie_future_7j`, `et0_future_7j`).
+   Les 7 derniers jours du jeu, dont le futur est incomplet, sont exclus des
+   features ML.
+6. `gold.features_ml` ajoute le mois, le jour de l'année, la culture et la
+   surface de la parcelle. Le cube agrège par région et par mois ; les alertes
+   retiennent les parcelles à irriguer au dernier jour complet.
+
 ## 5. Lakehouse
 
 ### 5.1 Bronze
@@ -183,7 +214,9 @@ rejouer les contrôles ou corriger une règle sans revenir à l'API.
 Le job traite aussi `agri.parcelles` : l'enveloppe Debezium complète est
 conservée dans Bronze.
 
-Résultat mesuré : **5 358 528 lignes météo** et 181 événements parcelles.
+Résultat mesuré : **5 358 528 lignes météo** et 184 événements parcelles
+(180 parcelles au chargement initial, puis une modification, l'effacement
+d'une parcelle et sa réinsertion pour la démonstration).
 
 ### 5.2 Silver et qualité
 
@@ -251,17 +284,38 @@ mois, jour de l'année et culture (indexée).
 
 Les métriques sont l'AUC, le F1, la précision, le rappel et la matrice de
 confusion. Chaque essai est enregistré dans MLflow (paramètres, métriques,
-seuils).
+seuils). L'expérience `irrigationflow` contient 10 runs (5 paires) : deux paires
+issues de l'ancien passage sur 36 points (73 458 lignes de test) et trois paires
+sur le jeu final à 56 points (116 424 lignes de test), dont la dernière donne
+les chiffres ci-dessous.
 
 ### Résultats mesurés
 
 | Modèle | AUC | F1 | Précision | Rappel | Exactitude |
 |---|---|---|---|---|---|
 | Régression logistique | 0,9187 | 0,8488 | 0,8593 | 0,8949 | 0,8496 |
-| Forêt aléatoire | 0,9463 | 0,8862 | 0,8923 | 0,9219 | 0,8868 |
+| Forêt aléatoire | 0,9463 | 0,8862 | 0,8923 | 0,9218 | 0,8867 |
 
 Les valeurs exactes sont dans `reports/ml_metrics.json`, régénéré à chaque
 entraînement.
+
+Sur la forêt aléatoire, la matrice de confusion donne 64 141 vrais positifs,
+7 743 faux positifs, 39 097 vrais négatifs et 5 443 faux négatifs : le rappel
+de 0,9218 signifie que le modèle retrouve environ 92 % des parcelles qui
+avaient réellement besoin d'irrigation. La précision de 0,8923 signifie que,
+parmi les parcelles annoncées en alerte, environ 89 % l'étaient vraiment. Pour
+un usage agricole, le rappel compte plus que la précision : rater une parcelle
+as-soiffée coûte plus cher qu'un conseil d'irrigation de trop.
+
+**Pourquoi l'AUC est élevée, et pourquoi c'est une limite.** L'étiquette
+« irrigation nécessaire » n'est pas une vérité de terrain : elle est calculée
+par nos règles à partir du déficit d'évapotranspiration et de l'humidité du sol,
+deux indicateurs qui figurent aussi parmi les features. Le modèle apprend donc
+surtout à reproduire ces règles. Une AUC de 0,9463 montre que la chaîne de
+calcul est cohérente et que les features séparent bien les deux classes ; elle
+ne prouve pas que le modèle prédirait les décisions réelles d'un exploitant. En
+production, il faudrait remplacer la cible par des irrigations réellement
+observées et valider les seuils avec des agronomes.
 
 ## 7. Orchestration
 
@@ -303,6 +357,22 @@ points suivis, régions couvertes, évolution de la température et de l'humidit
 du sol, pluie et ET0, alertes par région, top des parcelles. La source Open-Meteo
 et sa licence sont affichées sur le dashboard.
 
+### 8.4 Ce que montre chaque dashboard
+
+Le dashboard Superset contient six blocs : le nombre de parcelles en alerte
+(28), la répartition des alertes par région (camembert), les alertes par
+culture (barres), le tableau des parcelles à irriguer en priorité trié par
+déficit hydrique, le tableau des scores des deux modèles, et un bloc texte qui
+cite la source Open-Meteo (CC BY 4.0).
+
+Le dashboard Grafana contient huit panneaux : parcelles en alerte, points de
+grille suivis, régions couvertes, source des données, courbe de température et
+d'humidité du sol (moyenne nationale), courbe de pluie et d'évapotranspiration,
+alertes par région, et tableau des parcelles à irriguer en priorité.
+
+Les deux outils lisent uniquement les vues et tables du schéma `service`, avec
+le rôle `lecteur_bi`.
+
 ## 9. Gouvernance et RGPD
 
 Le catalogue `governance/catalogue.md` décrit chaque table, son propriétaire,
@@ -321,6 +391,19 @@ La procédure d'effacement est automatisée par
 Debezium, recalcul de Bronze, Silver et Gold, puis vérification que la parcelle
 n'existe plus dans `service`.
 
+### 9.1 Sécurité et gestion des secrets
+
+- Les identifiants réels sont dans `.env`, ignoré par Git ; seul
+  `.env.example` est versionné, avec des valeurs d'exemple (`change_me`).
+- Les identifiants présents dans `infra/docker-compose.yml` (Airflow, Superset,
+  Grafana, clé Fernet, clé de session Superset) sont des valeurs de
+développement, à changer pour tout déploiement réel.
+- Le rôle `lecteur_bi` n'a que le droit `SELECT` sur le schéma `service` ; il ne
+  voit ni la table source `parcelles`, ni Bronze, ni Silver.
+- Les données personnelles sont pseudonymisées dès Silver ; Bronze parcelles,
+  qui garde les champs d'origine pour la traçabilité, est limité en accès et en
+  durée (30 jours annoncés, voir limites).
+
 ## 10. Rejeu Kappa
 
 Le rejeu est la démonstration que l'architecture tient sa promesse. Après un
@@ -331,6 +414,15 @@ l'API : le journal Kafka et Bronze contiennent tout l'historique.
 Le coût est le temps de recalcul, pas le téléchargement. C'est la limite
 assumée de Kappa.
 
+**Démonstration mesurée (17 décembre 2026).** Le seuil `SEUIL_DEFICIT_MM` de
+`src/lakehouse/gold.py` est passé temporairement de 25 à 40 mm, puis Gold et
+l'export ont été relancés : 0 parcelle en alerte au lieu de 28, et
+`service.alertes` est passé à 0 ligne. Le seuil a ensuite été remis à 25 mm et
+Gold a été relancé : retour à 28 parcelles en alerte et au même cube de 780
+lignes. Le passage avec le seuil à 40 mm a pris 5 min 28 s, celui du retour à
+25 mm 5 min 10 s, sans aucune requête à Open-Meteo : les offsets de
+`meteo.raw` n'ont pas bougé.
+
 ## 11. Vérifications réalisées
 
 | Étape | Commande | Résultat observé |
@@ -339,15 +431,104 @@ assumée de Kappa.
 | Kafka | `py -3 src/ingestion/test_kafka.py` | message relu à l'identique |
 | Grille | `py -3 src/ingestion/grille_maroc.py` | 56 points en cache (quota API) |
 | Backfill | `py -3 src/ingestion/backfill_meteo.py` | 5 358 528 messages |
-| CDC | modification d'une parcelle | topic 180 → 181 messages |
+| CDC | modification d'une parcelle | topic 180 → 181 messages (184 après les démonstrations) |
 | Bronze | `bash infra/spark/run.sh src/lakehouse/bronze_stream.py` | 5 358 528 lignes |
 | Silver | rapport Great Expectations | 5 358 528 lignes lues, 5 352 929 valides, 5 599 rejets |
 | Gold | 3 requêtes métier | résultats affichés |
 | ML | `reports/ml_metrics.json` | deux modèles évalués |
 | Export | `SELECT count(*) FROM service.alertes` | table alimentée |
-| Airflow | `airflow dags test irrigationflow_pipeline` | run complet au vert |
+| Airflow | `airflow dags test irrigationflow_pipeline` | 8 tâches au vert en 21 min 54 s |
+| Volumes | `bash infra/spark/run.sh src/lakehouse/verification.py` | toutes les couches conformes au rapport |
+| Effacement | `effacement_parcelle.py --id 42` puis pipeline | source=0, service=0, alertes=0 ; retour à 180 après réinsertion |
+| Rejeu | seuil 25 mm -> 40 mm puis retour | 28 -> 0 -> 28 alertes, sans appel API |
 
-## 12. Limites
+## 12. Résultats des trois requêtes métier
+
+Les requêtes sont dans `src/analytics/requetes.sql` et s'exécutent sur les
+tables Gold avec Spark SQL (`bash infra/spark/run.sh src/analytics/run_queries.py`).
+Voici les résultats obtenus au dernier passage, le 17 décembre 2026.
+
+### 12.1 Déficit hydrique moyen par région (30 derniers jours)
+
+| Région | Déficit moyen (mm) | Pluie moyenne 30 j (mm) | Parcelles |
+|---|---|---|---|
+| Draa-Tafilalet | 36,55 | 1,81 | 36 |
+| Oriental | 25,87 | 6,90 | 34 |
+| Guelmim-Oued Noun | 21,35 | 3,98 | 16 |
+| Souss-Massa | 16,35 | 11,42 | 15 |
+| Laayoune-Sakia El Hamra | 15,94 | 12,43 | 18 |
+
+Draa-Tafilalet combine le déficit le plus fort et la pluie la plus faible :
+c'est la région à suivre en priorité. Laayoune-Sakia El Hamra, avec 12,43 mm
+de pluie, demande beaucoup moins.
+
+### 12.2 Parcelles en alerte par culture (dernier jour)
+
+| Culture | Parcelles en alerte | Déficit moyen (mm) | Surface moyenne (ha) |
+|---|---|---|---|
+| Olivier | 6 | 30,56 | 18,26 |
+| Maraichage | 5 | 29,50 | 9,32 |
+| Dattier | 5 | 31,20 | 7,54 |
+| Blé tendre | 4 | 28,06 | 14,77 |
+| Agrumes | 4 | 29,99 | 19,51 |
+| Vigne | 4 | 29,21 | 8,02 |
+
+Total : 28 parcelles en alerte. L'olivier arrive en tête par le nombre, mais le
+dattier a le déficit moyen le plus élevé pour la plus petite surface moyenne :
+la priorité ne se lit pas seulement dans le nombre de parcelles.
+
+### 12.3 Pluie et ET0 par région et par mois (depuis 2024)
+
+Extrait pour Béni Mellal-Khénifra (10 premiers mois de 2024) :
+
+| Mois | Pluie (mm) | ET0 (mm) | Déficit (mm) |
+|---|---|---|---|
+| 2024-01 | 39,9 | 140,2 | 100,3 |
+| 2024-02 | 101,6 | 154,1 | 52,5 |
+| 2024-03 | 151,3 | 188,2 | 36,9 |
+| 2024-04 | 86,3 | 260,2 | 173,9 |
+| 2024-05 | 42,8 | 325,2 | 282,3 |
+| 2024-06 | 65,3 | 342,0 | 276,7 |
+| 2024-07 | 10,0 | 411,4 | 401,4 |
+| 2024-08 | 36,2 | 360,3 | 324,1 |
+| 2024-09 | 83,9 | 265,2 | 181,3 |
+| 2024-10 | 134,8 | 181,9 | 47,1 |
+
+La saison sèche ressort nettement : le déficit passe de 36,9 mm en mars à
+401,4 mm en juillet. Le cube complet contient 780 lignes (régions x mois).
+
+## 13. Choix techniques et alternatives écartées
+
+| Sujet | Choix retenu | Alternative écartée et raison |
+|---|---|---|
+| Journal d'événements | Kafka en mode KRaft | Zookeeper : un composant de plus à maintenir, inutile ici |
+| Format du lac | Delta Lake | Parquet seul : pas d'écriture fiable en flux, pas d'historique |
+| Architecture | Kappa | Lambda : deux logiques à maintenir, risque de divergence |
+| Orchestration | Airflow, LocalExecutor | CeleryExecutor : plusieurs machines nécessaires, hors cadre du projet |
+| Restitution | PostgreSQL de service | Lecture directe de Delta par Superset et Grafana : moins sûr, moins simple |
+| Outils BI | Superset (métier) + Grafana (monitoring) | Un seul outil : chacun est plus à l'aise sur son rôle |
+| Stockage | Volume local | MinIO et Hive Metastore : explicitement exclus par les consignes |
+| Secrets | `.env` non versionné, `.env.example` fourni | Identifiants en dur dans le compose versionné : risque de fuite dans Git |
+| Accès dashboards | Rôle `lecteur_bi` en lecture seule | Compte admin pour tous : trop de droits pour un simple lecteur |
+| Suivi ML | MLflow local (SQLite) | Serveur de suivi distant : inutile sur un PC unique |
+
+## 14. Reproductibilité et temps mesurés
+
+| Opération | Temps mesuré | Comment |
+|---|---|---|
+| Démarrage des 8 services | 217 s | socle 27 s, spark 3 s, cdc+ml 3 s, airflow 134 s, bi 50 s |
+| Contrôle des volumes | environ 40 s | `bash infra/spark/run.sh src/lakehouse/verification.py` |
+| Pipeline Airflow complet | 21 min 54 s | `airflow dags test irrigationflow_pipeline 2025-12-01` |
+| Suppression RGPD et propagation | 11 min 19 s | suppression, Bronze, Silver, Gold, export, vérification |
+| Retour à l'état initial | 10 min 57 s | réinsertion, Gold, export, vérifications |
+| Rejeu Kappa (Gold et export) | 5 min 28 s puis 5 min 10 s | seuil 25 -> 40 mm -> 25 mm, sans aucun appel à Open-Meteo |
+
+Le téléchargement de la grille et le backfill des 5,36 millions de messages
+n'ont pas été rejoués pendant ce test à froid : le cache local et les volumes
+Kafka et Delta contenaient déjà les données. Toute la partie aval a été
+rejouée depuis Bronze.
+
+## 15. Limites
 
 - **Quota Open-Meteo** : la grille complète de 60 points dépasse le quota
   quotidien gratuit. Le projet a été mené avec 56 points sur 60, soit 5,36 millions de
@@ -366,7 +547,7 @@ assumée de Kappa.
   choix de Kafka et Spark se justifie par la architecture et le temps réel, pas
   par la taille brute.
 
-## 13. Conclusion
+## 16. Conclusion
 
 Le projet couvre toute la chaîne : ingestion batch et temps réel, CDC,
 lakehouse Bronze/Silver/Gold, qualité, analytics, Machine Learning, MLOps,
