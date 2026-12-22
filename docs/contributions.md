@@ -1,11 +1,12 @@
 # Fiche de contribution individuelle
 
-Projet **IrrigationFlow Maroc**, module « Processus Décisionnel BigData » (EMSI).
+Projet **IrrigationFlow Maroc**, module « Processus Décisionnel BigData » (EMSI),
+année universitaire 2026-2027.
 Trinôme : Ichqarrane Aymen, Moutchou Ihssane, Boujrada Youness.
 
 | Membre | Périmètre principal | Contributions détaillées |
 |---|---|---|
-| **Ichqarrane Aymen** (rôle A) | Ingestion, lakehouse, qualité | scripts de téléchargement et de cache Open-Meteo, producteur de backfill Kafka, producteur temps réel, table des parcelles et mise en place de Debezium, jobs Spark Bronze et Silver, contrôles Great Expectations, rejeu Kappa |
+| **Ichqarrane Aymen** (rôle A) | Ingestion, lakehouse, qualité | scripts de téléchargement et de cache Open-Meteo, producteur de backfill Kafka, producteur temps réel, table des parcelles et mise en place de Debezium, jobs Spark Bronze et Silver, contrôles Great Expectations, correction de la grille, rejeu Kappa |
 | **Moutchou Ihssane** (rôle B) | Analytics, Machine Learning | agrégats Gold, indicateurs de stress hydrique, cube Spark SQL région x mois x indicateur, features sans fuite temporelle, entraînement MLlib (régression logistique et forêt aléatoire), évaluation AUC/F1/matrice de confusion, suivi MLflow |
 | **Boujrada Youness** (rôle C) | Orchestration, visualisation, gouvernance | DAG Airflow, export vers PostgreSQL de service, dashboard Superset, monitoring Grafana, catalogue de données, registre RGPD, procédure d'effacement, rapport et diapositives |
 
@@ -16,7 +17,7 @@ Trinôme : Ichqarrane Aymen, Moutchou Ihssane, Boujrada Youness.
 | 1. Test API sur une ville | Aymen | Ihssane |
 | 2. Docker Compose Kafka + PostgreSQL | Aymen | Youness |
 | 3. Grille historique et backfill | Aymen | Youness |
-| 4. Flux live 15 minutes | Aymen | Ihssane |
+| 4. Chaîne live horaire (Kafka, décision, dashboards) | Aymen | Ihssane |
 | 5. Parcelles et Debezium | Aymen | Youness |
 | 6. Bronze Spark Streaming | Aymen | Ihssane |
 | 7. Silver et Great Expectations | Aymen | Ihssane |

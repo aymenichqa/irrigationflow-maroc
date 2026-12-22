@@ -24,7 +24,8 @@ générés par script et ne correspondent à aucune personne existante.
 - **Séparation des rôles** : l'utilisateur des dashboards (`lecteur_bi`) n'a
   accès qu'en lecture au schéma `service`. Les couches Bronze et Silver ne lui
   sont pas accessibles.
-- **Durée de conservation** : Bronze parcelles 30 jours (traçabilité), Silver
+- **Durée de conservation** : Bronze parcelles 30 jours (traçabilité ; règle écrite,
+  purge pas encore automatique), Silver
   et Gold tant que la parcelle est active, puis suppression propagée.
 - **Attribution** : les données météo Open-Meteo (CC BY 4.0) sont citées dans
   le README, le rapport et le dashboard. Elles ne contiennent pas de données
@@ -65,8 +66,10 @@ py -3 src/serving/effacement_parcelle.py --id 42 --verifier
 ## 5. Limites assumées
 
 - Les empreintes SHA-256 sont stables : sans la clé de sel, elles ne sont pas
-  réversibles, mais elles restent corrélables. Une vraie production utiliserait
-  un sel secret et une rotation.
+  réversibles, mais elles restent corrélables. Le sel est secret (fichier
+  `.env`, hors de Git) ; une vraie production ajouterait sa rotation.
+- Après un effacement, Kafka, Bronze et les anciennes versions Delta gardent encore
+  l'ancienne ligne un certain temps. Il faudrait une purge automatique.
 - Les agrégats Gold par région ne permettent pas de réidentifier une parcelle,
   mais les indicateurs par parcelle restent pseudonymisés et non anonymes.
 - Le projet est pédagogique et local : aucun transfert hors du Maroc ni de
