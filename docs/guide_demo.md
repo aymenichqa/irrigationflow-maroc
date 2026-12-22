@@ -144,13 +144,13 @@ connaître :
 |---|---|---|
 | 0:00 – 0:40 | Le Maroc manque d'eau ; l'exploitant décide sans vision météo + sol. Notre question : une irrigation sera-t-elle nécessaire dans 7 jours, parcelle par parcelle ? | Diapositive 2, ou l'énoncé à l'oral |
 | 0:40 – 1:30 | Architecture Kappa : un seul chemin, l'historique est rejoué dans Kafka puis le live prend le relais ; Bronze, Silver, Gold ; Airflow orchestre. | `reports/schema_architecture.png` |
-| 1:30 – 2:20 | Deux sources : Open-Meteo (archive + live) et les parcelles en CDC. 5 358 528 messages météo sur 3 partitions, 184 événements parcelles. | Terminal : la commande `kafka-get-offsets.sh` |
+| 1:30 – 2:20 | Deux sources : Open-Meteo (archive + live) et les parcelles en CDC. 5 358 528 messages météo sur 3 partitions, 367 messages parcelles (snapshot de 180 parcelles + tests). | Terminal : la commande `kafka-get-offsets.sh` |
 | 2:20 – 3:10 | Ce que donne chaque couche : 5,36 M lignes Bronze, 5 352 929 valides en Silver, 5 599 rejets tracés, 180 parcelles, 223 272 lignes journalières, 668 640 features, 780 lignes de cube, 28 alertes. | Terminal : la sortie de `verification.py` |
 | 3:10 – 3:50 | Airflow enchaîne les 8 tâches ; le run du 1er décembre est passé au vert en 21 min 54 s. Il vérifie d'abord Spark, lance Bronze, Silver, Gold, le ML et l'export. | Airflow, vue du DAG `irrigationflow_pipeline` |
-| 3:50 – 4:50 | Superset répond au métier : combien de parcelles en alerte aujourd'hui, où, pour quelles cultures, et lesquelles irriguer en priorité. Le rôle `lecteur_bi` lit seulement le schéma `service`. | Dashboard Superset : 28 parcelles, répartition par région et culture, tableau trié par déficit |
-| 4:50 – 5:35 | Grafana surveille la fraîcheur et la forme des données : température, humidité du sol, pluie, ET0, alertes par région. | Dashboard Grafana « IrrigationFlow Maroc - monitoring » |
+| 3:50 – 4:50 | Superset répond au métier : combien de parcelles en alerte, où, pour quelles cultures, et lesquelles irriguer en priorité. Le rôle `lecteur_bi` lit seulement le schéma `service`. Les 28 alertes datent du dernier jour complet chargé (23 novembre 2025) ; trois régions en ont, six sont à zéro. Le tableau du cube montre la synthèse région x mois x indicateur calculée par Spark SQL. | Dashboard Superset : 28 parcelles, barres par culture, tableau des 9 régions, tableau trié par déficit, tableau du cube |
+| 4:50 – 5:35 | Grafana surveille la fraîcheur et la forme des données : température, humidité du sol, pluie, ET0, alertes par région, dernière date météo chargée. | Dashboard Grafana « IrrigationFlow Maroc - monitoring » |
 | 5:35 – 6:20 | Deux modèles comparés : régression logistique AUC 0,9187 / F1 0,8488 et forêt aléatoire AUC 0,9463 / F1 0,8862, sur 116 424 lignes de test jamais vues. L'AUC est élevée parce que l'étiquette est définie par nos règles ; le modèle apprend ces règles, il ne remplace pas un agronome. | MLflow : l'expérience `irrigationflow` contient 10 runs (5 paires) ; montrer les plus récents, ceux à 116 424 lignes de test |
-| 6:20 – 7:00 | Deux propriétés démontrées : l'effacement d'une parcelle jusqu'aux dashboards, et le rejeu Kappa depuis Bronze sans rappeler l'API. Limites : 56 points sur 60, parcelles fictives, seuils à valider. | Sortie de `effacement_parcelle.py --id 42 --verifier`, ou diapositive 14 |
+| 6:20 – 7:00 | Deux propriétés démontrées : l'effacement d'une parcelle jusqu'aux dashboards, et le rejeu Kappa depuis Kafka sans rappeler l'API. Limites : 56 points sur 60, parcelles fictives, seuils à valider. | Sortie de `effacement_parcelle.py --id 42 --verifier`, ou diapositive 13 |
 
 Astuce : si le jury veut voir un calcul en direct, lancer
 `bash infra/spark/run.sh src/lakehouse/verification.py` (40 s). Ne pas relancer
@@ -174,7 +174,7 @@ le DAG complet devant le jury, il prend 22 minutes.
 | Superset / Grafana | Superset répond aux questions métier ; Grafana surveille les indicateurs dans le temps. | Le tableau de bord de la voiture : compteur pour le métier, voyants pour la surveillance. |
 | Airflow | Déclenche les jobs dans l'ordre et s'arrête si une tâche échoue. | Le chef d'orchestre qui fait entrer chaque musicien au bon moment. |
 | Effacement RGPD | Suppression de la parcelle dans PostgreSQL, événement Debezium, Bronze, Silver, Gold et service recalculés : elle disparaît partout. | Une gomme qui efface la ligne dans tous les cahiers, pas seulement sur la première page. |
-| Rejeu Kappa | On change une règle de Gold, on relance Gold puis l'export depuis Bronze : aucun appel à l'API, seul le temps de calcul est dépensé. | On réchauffe le plat à partir des ingrédients bruts gardés au grenier. |
+| Rejeu Kappa | On change une règle de Gold, on rejoue Kafka -> Bronze -> Silver -> Gold -> export (ou Gold depuis Bronze pour un recalcul local) : aucun appel à l'API, seul le temps de calcul est dépensé. | On réchauffe le plat à partir des ingrédients bruts gardés au grenier. |
 
 ## 4. URLs et identifiants de démonstration
 
@@ -212,7 +212,8 @@ réel.
 | Effacement non visible | Bronze n'avait pas encore consommé la suppression | ordre : suppression, Bronze, Silver, Gold, export |
 | README avec anciens ports et « 60 points » | documentation pas mise à jour après les changements | corrigé : 8084/5001/3001, 56 points, section problèmes fréquents |
 | Ligne parasite dans le rapport | tableau vide laissé en fin de fichier | supprimée |
-| Attribution Open-Meteo absente de Superset | présente seulement dans Grafana | bloc texte ajouté au dashboard Superset |
+| Attribution Open-Meteo absente de Superset | présente seulement dans Grafana | ligne ajoutée au dashboard Superset (dataset virtuel `source_donnees`) |
+| Dashboard Superset vide ou « Unexpected error » | graphiques non rattachés au dashboard, contexte de requête absent, types `markdown` et `handlebars` non affichables dans Superset 4.1 | `provision.py` corrigé : rattachement des graphiques, contexte de requête par graphique, graphique par région en tableau des 9 régions, source en tableau ; vérifié dans le navigateur |
 
 ## 6. Limites assumées
 
@@ -228,7 +229,9 @@ réel.
 - **Spark en local** : un seul conteneur, parallélisme limité aux cœurs du PC ;
   le code est écrit pour un cluster mais n'a pas été testé sur un cluster.
 - **Rétention Kafka par défaut (7 jours)** : un rejeu depuis Kafka n'est
-  possible que dans cette fenêtre ; Bronze garde l'historique, lui.
+  possible que dans cette fenêtre. Elle a expiré entre le 7 et le 21 décembre :
+  il a fallu réinjecter les messages depuis le cache local avant de rejouer
+  (démontré). Bronze garde l'historique, lui.
 - **Volume modeste** : 5,36 millions de messages restent petits pour du Big
   Data ; le choix de Kafka et Spark se justifie par le temps réel et
   l'architecture, pas par la taille brute.
@@ -298,10 +301,12 @@ réel.
     technique, avec les champs d'origine en clair : c'est une limite assumée,
     encadrée par un accès restreint et une durée de 30 jours.
 14. **Comment démontrez-vous le rejeu Kappa ?** On passe le seuil
-    `SEUIL_DEFICIT_MM` de `gold.py` de 25 à 40 mm, on relance Gold et l'export :
-    les 28 parcelles en alerte deviennent 0, sans aucun appel à Open-Meteo.
-    On remet ensuite 25 mm et on relance : retour à 28. Chaque passage prend
-    environ 5 minutes (mesuré : 5 min 28 s puis 5 min 10 s).
+    `SEUIL_DEFICIT_MM` de `gold.py` de 25 à 40 mm, on rejoue la chaîne depuis
+    Kafka (ou Gold depuis Bronze pour un recalcul local) : les 28 parcelles en
+    alerte deviennent 0, sans aucun appel à Open-Meteo. On remet ensuite 25 mm
+    et on relance : retour à 28. Mesures : 5 min 28 s puis 5 min 10 s depuis
+    Bronze ; le 21 décembre, rejeu complet depuis Kafka (après réinjection du
+    cache) : Bronze 3 min 25 s, Gold 5 min 03 s, export 2 min 08 s.
 15. **Pourquoi Spark en local, et comment passer à l'échelle ?** Le PC de
     l'équipe ne permet pas un cluster ; le code utilise Structured Streaming,
     Delta et Spark SQL sans dépendre du mode local. Sur un cluster, on change

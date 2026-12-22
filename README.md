@@ -298,7 +298,9 @@ non commercial. Attribution obligatoire dans le rapport et sur les dashboards.
 ## Limites connues
 
 - Rétention Kafka par défaut (7 jours) : le rejeu complet doit être fait dans
-  cette fenêtre, ou la rétention doit être augmentée.
+  cette fenêtre. Passé ce délai, réinjecter l'historique depuis le cache local
+  (`py -3 src/ingestion/backfill_meteo.py --reset-topic`) avant de rejouer
+  depuis Kafka.
 - La grille compte 60 points, dont 56 téléchargés (quota Open-Meteo) : la
   résolution spatiale reste grossière, et les parcelles sont rattachées au
   point le plus proche.

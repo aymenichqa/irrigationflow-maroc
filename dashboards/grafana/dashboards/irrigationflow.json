@@ -182,6 +182,30 @@
       ],
       "fieldConfig": { "defaults": {}, "overrides": [] },
       "options": { "showHeader": true, "sortBy": [{ "displayName": "deficit_hydrique_7j", "desc": true }] }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Dernière date météo chargée",
+      "description": "Dernier jour météo présent dans la couche de service. Le rafraîchissement du dashboard est à 1 minute ; la date avance après chaque exécution du pipeline.",
+      "gridPos": { "h": 4, "w": 12, "x": 0, "y": 22 },
+      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "rawSql": "SELECT to_char(MAX(date), 'YYYY-MM-DD') AS \"derniere_date\" FROM service.meteo_journalier",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": { "defaults": {}, "overrides": [] }
     }
   ]
 }

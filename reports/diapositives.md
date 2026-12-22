@@ -104,10 +104,15 @@ Parcelles --> Debezium ----^                  |
 
 ## Diapositive 13 — Démonstration du rejeu
 
-1. Changer un seuil dans Silver ou Gold.
-2. Relancer Silver et Gold depuis Bronze.
-3. Aucune requête à l'API.
-4. Les dashboards affichent les nouveaux indicateurs.
+1. Changer un seuil dans Silver ou Gold (exemple : 25 -> 40 mm).
+2. Rejouer depuis Kafka : Bronze, Silver, Gold puis export (ou Gold depuis Bronze
+   pour un recalcul local).
+3. Aucune requête à l'API : la source est le journal Kafka ou Bronze.
+4. Les dashboards affichent les nouveaux indicateurs (28 -> 0 alerte, puis retour
+   à 28 après remise du seuil à 25 mm).
+
+**Limite** : la rétention Kafka de 7 jours limite le rejeu depuis Kafka ; le
+cache local permet de réinjecter l'historique. Bronze garde l'historique.
 
 **Kappa tient sa promesse** : un seul code, un seul journal.
 

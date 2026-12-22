@@ -346,29 +346,40 @@ seule est créé ; il ne voit ni Bronze ni Silver.
 
 Le dashboard métier présente le nombre de parcelles en alerte, la répartition
 par région et par culture, et la liste des parcelles à irriguer en priorité,
-avec le déficit hydrique. Il est créé par
-`dashboards/superset/provision.py` (base, jeux de données, graphiques,
-dashboard).
+avec le déficit hydrique. Il expose aussi le cube analytique Spark SQL
+(région x mois x indicateur) sous forme d'un tableau de synthèse par région.
+Il est créé par `dashboards/superset/provision.py` (base, jeux de données,
+graphiques, dashboard).
 
 ### 8.3 Grafana
 
 Grafana charge automatiquement un dashboard de monitoring : nombre d'alertes,
 points suivis, régions couvertes, évolution de la température et de l'humidité
-du sol, pluie et ET0, alertes par région, top des parcelles. La source Open-Meteo
-et sa licence sont affichées sur le dashboard.
+du sol, pluie et ET0, alertes par région, top des parcelles, et la dernière
+date météo chargée (30 novembre 2025 dans `meteo_journalier` ; les alertes
+s'arrêtent au 23 novembre, dernier jour avec 7 jours de futur complets). Le
+dashboard se rafraîchit toutes les minutes ; les panneaux lisent les tables
+`service` issues du dernier export réussi. La source Open-Meteo et sa licence
+sont affichées sur le dashboard.
 
 ### 8.4 Ce que montre chaque dashboard
 
-Le dashboard Superset contient six blocs : le nombre de parcelles en alerte
-(28), la répartition des alertes par région (camembert), les alertes par
-culture (barres), le tableau des parcelles à irriguer en priorité trié par
-déficit hydrique, le tableau des scores des deux modèles, et un bloc texte qui
-cite la source Open-Meteo (CC BY 4.0).
+Le dashboard Superset contient sept blocs : le nombre de parcelles en alerte
+(28), les alertes par culture (barres), le tableau des neuf régions (parcelles,
+alertes, déficit moyen, humidité moyenne) trié par nombre d'alertes, le tableau
+des parcelles à irriguer en priorité trié par déficit hydrique, le tableau des
+scores des deux modèles, le tableau du cube analytique par région (déficit
+moyen, part de jours en alerte, pluie et ET0 cumulées, avec la ligne
+« Toutes regions »), et une ligne qui cite la source Open-Meteo (CC BY 4.0). Au dernier jour complet (23 novembre 2025), trois régions
+concentrent les 28 alertes (Draa-Tafilalet 24, Guelmim-Oued Noun 2,
+Souss-Massa 2) ; les six autres régions sont à 0 alerte et restent visibles
+dans le tableau.
 
-Le dashboard Grafana contient huit panneaux : parcelles en alerte, points de
+Le dashboard Grafana contient neuf panneaux : parcelles en alerte, points de
 grille suivis, régions couvertes, source des données, courbe de température et
 d'humidité du sol (moyenne nationale), courbe de pluie et d'évapotranspiration,
-alertes par région, et tableau des parcelles à irriguer en priorité.
+alertes par région, tableau des parcelles à irriguer en priorité, et dernière
+date météo chargée.
 
 Les deux outils lisent uniquement les vues et tables du schéma `service`, avec
 le rôle `lecteur_bi`.
@@ -406,22 +417,50 @@ développement, à changer pour tout déploiement réel.
 
 ## 10. Rejeu Kappa
 
-Le rejeu est la démonstration que l'architecture tient sa promesse. Après un
-changement de règle (par exemple un seuil de déficit hydrique plus strict),
-on relance Silver et Gold à partir de Bronze. Aucune donnée n'est redemandée à
-l'API : le journal Kafka et Bronze contiennent tout l'historique.
+Le rejeu est la démonstration que l'architecture tient sa promesse : après un
+changement de logique, on recalcule le résultat sans redemander les données à
+la source. Le CDC demande un rejeu depuis Kafka après changement de logique.
+Deux démonstrations ont été faites, complémentaires.
 
-Le coût est le temps de recalcul, pas le téléchargement. C'est la limite
-assumée de Kappa.
+### 10.1 Rejeu local depuis Bronze (17 décembre 2026)
 
-**Démonstration mesurée (17 décembre 2026).** Le seuil `SEUIL_DEFICIT_MM` de
-`src/lakehouse/gold.py` est passé temporairement de 25 à 40 mm, puis Gold et
-l'export ont été relancés : 0 parcelle en alerte au lieu de 28, et
-`service.alertes` est passé à 0 ligne. Le seuil a ensuite été remis à 25 mm et
-Gold a été relancé : retour à 28 parcelles en alerte et au même cube de 780
-lignes. Le passage avec le seuil à 40 mm a pris 5 min 28 s, celui du retour à
-25 mm 5 min 10 s, sans aucune requête à Open-Meteo : les offsets de
+Le seuil `SEUIL_DEFICIT_MM` de `src/lakehouse/gold.py` est passé temporairement
+de 25 à 40 mm, puis Gold et l'export ont été relancés : 0 parcelle en alerte au
+lieu de 28, et `service.alertes` est passé à 0 ligne. Le seuil a ensuite été
+remis à 25 mm et Gold a été relancé : retour à 28 parcelles en alerte et au même
+cube de 780 lignes. Le passage avec le seuil à 40 mm a pris 5 min 28 s, celui du
+retour à 25 mm 5 min 10 s, sans aucune requête à Open-Meteo : les offsets de
 `meteo.raw` n'ont pas bougé.
+
+### 10.2 Rejeu complet depuis Kafka (21 décembre 2026)
+
+Le 21 décembre, la rétention par défaut de Kafka (7 jours) avait supprimé
+l'historique : le backfill du 7 décembre n'était plus lisible (début = fin =
+5 358 528 pour `meteo.raw` ; il ne restait que 3 événements pour
+`agri.parcelles`). C'est le risque de rétention prévu par le CDC pour Kappa.
+Pour rejouer depuis Kafka sans réseau :
+
+- backfill relancé depuis le cache local Open-Meteo : 5 358 528 messages en
+  214 s (trois producteurs en parallèle) ;
+- snapshot Debezium relancé sur les 180 parcelles : 180 événements exportés
+  (topic `agri.parcelles` : offsets 184 à 367) ;
+- rejeu dans un lakehouse séparé `lakehouse/replay` (variable
+  `LAKEHOUSE_PATH`), sans toucher au lakehouse principal :
+  - Bronze depuis Kafka : 5 358 528 lignes météo, 183 événements parcelles
+    (environ 3 min 25 s) ;
+  - Silver : 5 352 929 lignes valides, 5 599 rejets, Great Expectations OK,
+    180 parcelles actives ;
+  - Gold avec `SEUIL_DEFICIT_MM = 40 mm` : 223 272 lignes journalières,
+    668 640 features, 780 lignes de cube, 0 alerte (5 min 03 s) ;
+  - export vers `service` : alertes 0, autres volumes identiques (2 min 08 s).
+    La table `metriques_modele` est reprise du Gold principal car le ML n'a pas
+    été relancé : la logique modifiée est celle de Gold uniquement.
+
+Le seuil a ensuite été remis à 25 mm dans le code et l'export du lakehouse
+principal a restauré 28 alertes dans `service` (2 min 31 s). Aucun appel à
+Open-Meteo n'a été fait pendant le rejeu : la source était Kafka. Limite : un
+rejeu depuis Kafka n'est possible que dans la fenêtre de rétention ; sinon il
+faut réinjecter depuis le cache ou augmenter la rétention.
 
 ## 11. Vérifications réalisées
 
@@ -431,7 +470,7 @@ lignes. Le passage avec le seuil à 40 mm a pris 5 min 28 s, celui du retour à
 | Kafka | `py -3 src/ingestion/test_kafka.py` | message relu à l'identique |
 | Grille | `py -3 src/ingestion/grille_maroc.py` | 56 points en cache (quota API) |
 | Backfill | `py -3 src/ingestion/backfill_meteo.py` | 5 358 528 messages |
-| CDC | modification d'une parcelle | topic 180 → 181 messages (184 après les démonstrations) |
+| CDC | modification d'une parcelle, snapshot Debezium | snapshot 180 parcelles ; topic `agri.parcelles` 367 messages après ré-injection |
 | Bronze | `bash infra/spark/run.sh src/lakehouse/bronze_stream.py` | 5 358 528 lignes |
 | Silver | rapport Great Expectations | 5 358 528 lignes lues, 5 352 929 valides, 5 599 rejets |
 | Gold | 3 requêtes métier | résultats affichés |
@@ -440,7 +479,8 @@ lignes. Le passage avec le seuil à 40 mm a pris 5 min 28 s, celui du retour à
 | Airflow | `airflow dags test irrigationflow_pipeline` | 8 tâches au vert en 21 min 54 s |
 | Volumes | `bash infra/spark/run.sh src/lakehouse/verification.py` | toutes les couches conformes au rapport |
 | Effacement | `effacement_parcelle.py --id 42` puis pipeline | source=0, service=0, alertes=0 ; retour à 180 après réinsertion |
-| Rejeu | seuil 25 mm -> 40 mm puis retour | 28 -> 0 -> 28 alertes, sans appel API |
+| Rejeu Kappa depuis Bronze | seuil 25 mm -> 40 mm puis retour | 28 -> 0 -> 28 alertes, sans appel API |
+| Rejeu Kappa depuis Kafka | cache -> Kafka -> Bronze -> Silver -> Gold -> export dans `lakehouse/replay` | 5 358 528 lignes lues depuis Kafka, 0 alerte à 40 mm, retour à 28 |
 
 ## 12. Résultats des trois requêtes métier
 
@@ -521,12 +561,16 @@ La saison sèche ressort nettement : le déficit passe de 36,9 mm en mars à
 | Pipeline Airflow complet | 21 min 54 s | `airflow dags test irrigationflow_pipeline 2025-12-01` |
 | Suppression RGPD et propagation | 11 min 19 s | suppression, Bronze, Silver, Gold, export, vérification |
 | Retour à l'état initial | 10 min 57 s | réinsertion, Gold, export, vérifications |
-| Rejeu Kappa (Gold et export) | 5 min 28 s puis 5 min 10 s | seuil 25 -> 40 mm -> 25 mm, sans aucun appel à Open-Meteo |
+| Rejeu Kappa depuis Bronze (Gold et export) | 5 min 28 s puis 5 min 10 s | seuil 25 -> 40 mm -> 25 mm, sans aucun appel à Open-Meteo |
+| Rejeu Kappa depuis Kafka (21 décembre) | backfill 214 s, Bronze 3 min 25 s, Gold 5 min 03 s, export 2 min 08 s | cache -> Kafka -> `lakehouse/replay`, seuil 40 mm |
 
 Le téléchargement de la grille et le backfill des 5,36 millions de messages
 n'ont pas été rejoués pendant ce test à froid : le cache local et les volumes
 Kafka et Delta contenaient déjà les données. Toute la partie aval a été
-rejouée depuis Bronze.
+rejouée depuis Bronze. Lors du rejeu Kafka du 21 décembre, le backfill a été
+relancé depuis le cache et toute la chaîne a été rejouée dans
+`lakehouse/replay` (le temps de Silver n'est pas fiable ce jour-là : une coupure
+de l'outil a suspendu le job).
 
 ## 15. Limites
 
@@ -535,8 +579,10 @@ rejouée depuis Bronze.
   messages ; le script reprend là où il s'est arrêté.
 - **Résolution spatiale** : 60 points pour un pays entier, c'est grossier. Une
   parcelle est rattachée au point le plus proche, sans correction d'altitude.
-- **Rétention Kafka** : la valeur par défaut (7 jours) doit être augmentée pour
-  un vrai rejeu historique.
+- **Rétention Kafka** : la valeur par défaut (7 jours) a supprimé l'historique
+  du 7 décembre avant le rejeu du 21 décembre. Un rejeu depuis Kafka exige donc
+  une rétention plus longue, ou une réinjection depuis le cache local
+  (démontrée le 21 décembre).
 - **Spark local** : le parallélisme est limité aux cœurs de la machine, même si
   le code est écrit pour un cluster.
 - **Données de parcelles fictives** : les noms, téléphones et surfaces sont
