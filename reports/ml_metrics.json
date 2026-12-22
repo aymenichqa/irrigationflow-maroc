@@ -1,36 +1,209 @@
 {
-  "genere_le": "2026-12-17T19:35:40.963619+00:00",
+  "genere_le": "2026-12-22T13:30:22.148676+00:00",
   "cible": "irrigation necessaire dans les 7 prochains jours",
-  "decoupage": "entrainement <= 2023-12-31, test >= 2024-01-01",
+  "decoupage": "entrainement <= 2023-12-24, test >= 2024-01-01",
+  "lignes_entrainement": 590400,
   "modeles": [
     {
-      "auc": 0.9187,
-      "f1": 0.8488,
-      "precision": 0.8593,
-      "rappel": 0.8949,
-      "exactitude": 0.8496,
+      "auc": 0.9231,
+      "f1": 0.8445,
+      "precision": 0.8542,
+      "rappel": 0.8503,
+      "exactitude": 0.8445,
       "matrice_confusion": {
-        "vrais_positifs": 62273,
-        "faux_positifs": 10194,
-        "vrais_negatifs": 36646,
-        "faux_negatifs": 7311
+        "vrais_positifs": 55958,
+        "faux_positifs": 9548,
+        "vrais_negatifs": 49382,
+        "faux_negatifs": 9852
       },
-      "lignes_test": 116424,
+      "lignes_test": 124740,
+      "par_mois": [
+        {
+          "mois": 1,
+          "lignes_test": 11160,
+          "part_besoin": 0.1765,
+          "rappel": 0.5746,
+          "precision": 0.6425
+        },
+        {
+          "mois": 2,
+          "lignes_test": 10260,
+          "part_besoin": 0.2512,
+          "rappel": 0.6527,
+          "precision": 0.7536
+        },
+        {
+          "mois": 3,
+          "lignes_test": 11160,
+          "part_besoin": 0.3845,
+          "rappel": 0.6532,
+          "precision": 0.8372
+        },
+        {
+          "mois": 4,
+          "lignes_test": 10800,
+          "part_besoin": 0.5244,
+          "rappel": 0.8109,
+          "precision": 0.8371
+        },
+        {
+          "mois": 5,
+          "lignes_test": 11160,
+          "part_besoin": 0.7297,
+          "rappel": 0.8709,
+          "precision": 0.9106
+        },
+        {
+          "mois": 6,
+          "lignes_test": 10800,
+          "part_besoin": 0.8026,
+          "rappel": 0.9661,
+          "precision": 0.8915
+        },
+        {
+          "mois": 7,
+          "lignes_test": 11160,
+          "part_besoin": 0.9185,
+          "rappel": 0.9916,
+          "precision": 0.9309
+        },
+        {
+          "mois": 8,
+          "lignes_test": 11160,
+          "part_besoin": 0.9,
+          "rappel": 0.9901,
+          "precision": 0.9256
+        },
+        {
+          "mois": 9,
+          "lignes_test": 10800,
+          "part_besoin": 0.6581,
+          "rappel": 0.7698,
+          "precision": 0.7942
+        },
+        {
+          "mois": 10,
+          "lignes_test": 11160,
+          "part_besoin": 0.4129,
+          "rappel": 0.73,
+          "precision": 0.7359
+        },
+        {
+          "mois": 11,
+          "lignes_test": 9540,
+          "part_besoin": 0.2177,
+          "rappel": 0.5051,
+          "precision": 0.5595
+        },
+        {
+          "mois": 12,
+          "lignes_test": 5580,
+          "part_besoin": 0.0735,
+          "rappel": 0.7024,
+          "precision": 0.5783
+        }
+      ],
       "modele": "regression_logistique"
     },
     {
-      "auc": 0.9463,
-      "f1": 0.8862,
-      "precision": 0.8923,
-      "rappel": 0.9218,
-      "exactitude": 0.8867,
+      "auc": 0.9507,
+      "f1": 0.8796,
+      "precision": 0.8727,
+      "rappel": 0.9039,
+      "exactitude": 0.8797,
       "matrice_confusion": {
-        "vrais_positifs": 64141,
-        "faux_positifs": 7743,
-        "vrais_negatifs": 39097,
-        "faux_negatifs": 5443
+        "vrais_positifs": 59488,
+        "faux_positifs": 8680,
+        "vrais_negatifs": 50250,
+        "faux_negatifs": 6322
       },
-      "lignes_test": 116424,
+      "lignes_test": 124740,
+      "par_mois": [
+        {
+          "mois": 1,
+          "lignes_test": 11160,
+          "part_besoin": 0.1765,
+          "rappel": 0.4168,
+          "precision": 0.673
+        },
+        {
+          "mois": 2,
+          "lignes_test": 10260,
+          "part_besoin": 0.2512,
+          "rappel": 0.6768,
+          "precision": 0.7852
+        },
+        {
+          "mois": 3,
+          "lignes_test": 11160,
+          "part_besoin": 0.3845,
+          "rappel": 0.7339,
+          "precision": 0.8135
+        },
+        {
+          "mois": 4,
+          "lignes_test": 10800,
+          "part_besoin": 0.5244,
+          "rappel": 0.937,
+          "precision": 0.8013
+        },
+        {
+          "mois": 5,
+          "lignes_test": 11160,
+          "part_besoin": 0.7297,
+          "rappel": 0.9805,
+          "precision": 0.9206
+        },
+        {
+          "mois": 6,
+          "lignes_test": 10800,
+          "part_besoin": 0.8026,
+          "rappel": 0.9901,
+          "precision": 0.9549
+        },
+        {
+          "mois": 7,
+          "lignes_test": 11160,
+          "part_besoin": 0.9185,
+          "rappel": 0.9965,
+          "precision": 0.9805
+        },
+        {
+          "mois": 8,
+          "lignes_test": 11160,
+          "part_besoin": 0.9,
+          "rappel": 0.9985,
+          "precision": 0.9648
+        },
+        {
+          "mois": 9,
+          "lignes_test": 10800,
+          "part_besoin": 0.6581,
+          "rappel": 0.9543,
+          "precision": 0.8054
+        },
+        {
+          "mois": 10,
+          "lignes_test": 11160,
+          "part_besoin": 0.4129,
+          "rappel": 0.8225,
+          "precision": 0.7286
+        },
+        {
+          "mois": 11,
+          "lignes_test": 9540,
+          "part_besoin": 0.2177,
+          "rappel": 0.4035,
+          "precision": 0.511
+        },
+        {
+          "mois": 12,
+          "lignes_test": 5580,
+          "part_besoin": 0.0735,
+          "rappel": 0.6024,
+          "precision": 0.497
+        }
+      ],
       "modele": "foret_aleatoire"
     }
   ]

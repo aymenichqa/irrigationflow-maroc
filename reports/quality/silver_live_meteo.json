@@ -1,0 +1,65 @@
+{
+  "genere_le": "2026-12-22T22:02:18.715276+00:00",
+  "controle": "entree de Silver, avant nettoyage",
+  "part_conforme_exigee": 0.99,
+  "lignes_echantillon": 45060,
+  "regles_gx": [
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "temperature_c",
+      "succes": true,
+      "part_non_conforme_pct": 0.0
+    },
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "humidite_pct",
+      "succes": true,
+      "part_non_conforme_pct": 0.0
+    },
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "pluie_mm",
+      "succes": true,
+      "part_non_conforme_pct": 0.0
+    },
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "vent_kmh",
+      "succes": true,
+      "part_non_conforme_pct": 0.0
+    },
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "et0_mm",
+      "succes": true,
+      "part_non_conforme_pct": 0.0
+    },
+    {
+      "regle": "ExpectColumnValuesToBeBetween",
+      "colonne": "humidite_sol",
+      "succes": true,
+      "part_non_conforme_pct": 0.0
+    },
+    {
+      "regle": "ExpectColumnValuesToNotBeNull",
+      "colonne": "temperature_c",
+      "succes": true,
+      "part_non_conforme_pct": 0.0
+    },
+    {
+      "regle": "ExpectColumnValuesToNotBeNull",
+      "colonne": "humidite_sol",
+      "succes": true,
+      "part_non_conforme_pct": 0.0
+    }
+  ],
+  "regles_spark_sur_toute_la_table": {
+    "lignes_lues": 123569,
+    "lignes_hors_maroc": 36750,
+    "anciennes_versions_retirees": 41759,
+    "lignes_valides": 45060,
+    "lignes_rejetees": 0
+  },
+  "succes_gx": true,
+  "succes_global": true
+}

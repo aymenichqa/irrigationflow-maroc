@@ -1,53 +1,64 @@
 {
-  "genere_le": "2026-12-17T19:54:42.987668+00:00",
-  "lignes_echantillon": 200000,
+  "genere_le": "2026-12-22T13:19:32.407728+00:00",
+  "controle": "entree de Silver, avant nettoyage",
+  "part_conforme_exigee": 0.99,
+  "lignes_echantillon": 200287,
   "regles_gx": [
     {
       "regle": "ExpectColumnValuesToBeBetween",
       "colonne": "temperature_c",
-      "succes": true
+      "succes": true,
+      "part_non_conforme_pct": 0.0
     },
     {
       "regle": "ExpectColumnValuesToBeBetween",
       "colonne": "humidite_pct",
-      "succes": true
+      "succes": true,
+      "part_non_conforme_pct": 0.0
     },
     {
       "regle": "ExpectColumnValuesToBeBetween",
       "colonne": "pluie_mm",
-      "succes": true
+      "succes": true,
+      "part_non_conforme_pct": 0.0
     },
     {
       "regle": "ExpectColumnValuesToBeBetween",
       "colonne": "vent_kmh",
-      "succes": true
+      "succes": true,
+      "part_non_conforme_pct": 0.0
     },
     {
       "regle": "ExpectColumnValuesToBeBetween",
       "colonne": "et0_mm",
-      "succes": true
+      "succes": true,
+      "part_non_conforme_pct": 0.0
     },
     {
       "regle": "ExpectColumnValuesToBeBetween",
       "colonne": "humidite_sol",
-      "succes": true
+      "succes": true,
+      "part_non_conforme_pct": 0.1048
     },
     {
       "regle": "ExpectColumnValuesToNotBeNull",
       "colonne": "temperature_c",
-      "succes": true
+      "succes": true,
+      "part_non_conforme_pct": 0.0
     },
     {
       "regle": "ExpectColumnValuesToNotBeNull",
       "colonne": "humidite_sol",
-      "succes": true
+      "succes": true,
+      "part_non_conforme_pct": 0.0
     }
   ],
   "regles_spark_sur_toute_la_table": {
-    "lignes_lues": 5358528,
+    "lignes_lues": 9377424,
+    "lignes_hors_maroc": 3636144,
     "doublons_retires": 0,
-    "lignes_valides": 5352929,
-    "lignes_rejetees": 5599
+    "lignes_valides": 5735002,
+    "lignes_rejetees": 6278
   },
   "succes_gx": true,
   "succes_global": true
