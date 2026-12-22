@@ -1,8 +1,11 @@
 """Étape 10 : création automatique du dashboard métier dans Superset.
 
 Le script se connecte à Superset (compte admin créé au démarrage), déclare
-la base PostgreSQL de service en lecture seule, crée les jeux de données,
-sept graphiques et un tableau de bord.
+la base PostgreSQL de service en lecture seule, puis crée deux tableaux de bord :
+  - « IrrigationFlow Maroc - Décision du jour » : le direct, pour agir ;
+  - « IrrigationFlow Maroc - Analyse 2015-2025 » : l'historique, pour comprendre.
+
+Relancer le script met à jour les graphiques existants, sans créer de doublon.
 
 Lancement (Superset démarré) :
     py -3 dashboards/superset/provision.py
@@ -76,157 +79,350 @@ def trouver_base(client):
     return base["id"]
 
 
+# L'API renvoie 20 éléments par page : on en demande assez pour tout voir.
+PAGE = "?q=(page_size:100)"
+
+MOIS = ("(ARRAY['01 janv.','02 févr.','03 mars','04 avril','05 mai','06 juin','07 juil.',"
+        "'08 août','09 sept.','10 oct.','11 nov.','12 déc.'])[mois]")
+
+# Jeux de données : une requête SQL lisible par dataset, avec des colonnes en français.
+# Superset 4.1 relit chaque nom de colonne comme du SQL : au plus deux mots, ou « mot (mot) ».
+REQUETES = {
+    # Décision du jour
+    "jour_suivi": """
+        SELECT to_char(calcule_le, 'DD/MM/YYYY HH24:MI') AS "Calculé le",
+               parcelles_suivies AS "Parcelles suivies", points_suivis AS "Points météo",
+               parcelles_incompletes AS "Données incomplètes",
+               alertes_prevision AS "Alertes (règle)", alertes_modele AS "Alertes (modèle)"
+        FROM service.suivi_live""",
+    "jour_parcelles": """
+        SELECT code_parcelle AS "Parcelle", region AS "Région", culture AS "Culture",
+               round(deficit_futur_7j::numeric, 1) AS "Déficit (mm)",
+               round(humidite_sol_moy::numeric, 3) AS "Humidité sol",
+               round(probabilite_modele::numeric, 2) AS "Probabilité modèle",
+               CASE WHEN alerte_prevision = 1 THEN 'À irriguer'
+                    WHEN alerte_prevision = 0 THEN 'Pas nécessaire'
+                    ELSE 'Données incomplètes' END AS "Décision",
+               coalesce(alerte_prevision, 0) AS alerte
+        FROM service.alertes_live""",
+    "jour_a_irriguer": """
+        SELECT code_parcelle AS "Parcelle", region AS "Région", culture AS "Culture",
+               round(deficit_futur_7j::numeric, 1) AS "Déficit (mm)",
+               round(humidite_sol_moy::numeric, 3) AS "Humidité sol",
+               round(probabilite_modele::numeric, 2) AS "Probabilité modèle"
+        FROM service.alertes_live WHERE alerte_prevision = 1""",
+    # Analyse de l'historique
+    "histo_saison": f"""
+        SELECT {MOIS} AS "Mois",
+               max(CASE WHEN indicateur = 'part_alertes' THEN 100 * valeur END) AS part_besoin,
+               max(CASE WHEN indicateur = 'deficit_moyen' THEN valeur END) AS deficit
+        FROM service.cube_region_mois WHERE region = 'Toutes regions' AND mois > 0 GROUP BY mois""",
+    "histo_region_mois": f"""
+        SELECT region AS "Région", {MOIS} AS "Mois", round((100 * valeur)::numeric) AS part_besoin
+        FROM service.cube_region_mois
+        WHERE indicateur = 'part_alertes' AND mois > 0 AND region <> 'Toutes regions'""",
+    "histo_annees": """
+        SELECT extract(year FROM date)::int::text AS "Année",
+               sum(pluie_mm) / count(DISTINCT point_id) AS pluie,
+               sum(et0_mm) / count(DISTINCT point_id) AS et0
+        FROM service.meteo_journalier WHERE date < '2025-01-01' GROUP BY 1""",
+    "histo_carte": """
+        SELECT code_parcelle AS "Parcelle", region AS "Région",
+               round(max(longitude)::numeric, 1) AS longitude, round(max(latitude)::numeric, 1) AS latitude,
+               round(100 * avg(irrigation_necessaire), 1) AS part_besoin
+        FROM service.indicateurs_parcelles GROUP BY 1, 2""",
+    "histo_alertes": """
+        SELECT code_parcelle AS "Parcelle", region AS "Région", culture AS "Culture",
+               round(deficit_hydrique_7j::numeric, 1) AS "Déficit (mm)",
+               round(pluie_7j::numeric, 1) AS "Pluie (mm)",
+               round(humidite_sol_moy::numeric, 3) AS "Humidité sol"
+        FROM service.alertes""",
+    "histo_modeles": """
+        SELECT CASE modele WHEN 'foret_aleatoire' THEN 'Forêt aléatoire'
+                           ELSE 'Régression logistique' END AS "Modèle", mesure AS "Mesure", valeur
+        FROM service.metriques_modele,
+             LATERAL (VALUES ('AUC', auc), ('F1', f1), ('Précision', precision), ('Rappel', rappel))
+             AS v(mesure, valeur)""",
+    "histo_modele_mois": f"""
+        SELECT {MOIS} AS "Mois",
+               CASE modele WHEN 'foret_aleatoire' THEN 'Forêt aléatoire'
+                           ELSE 'Régression logistique' END AS "Modèle", 100 * rappel AS rappel
+        FROM service.metriques_modele_mois""",
+    "source_donnees": """
+        SELECT 'Données météo : Open-Meteo (licence CC BY 4.0, usage non commercial). ' ||
+               'Pipeline Kappa : Kafka, Bronze, Silver, Gold, PostgreSQL de service.' AS source""",
+}
+
+
+COULEURS = {
+    "À irriguer": "#D1495B", "Pas nécessaire": "#7FB7BE", "Données incomplètes": "#9A9A9A",
+    "Pluie": "#2E86AB", "Eau évaporée (ET0)": "#F2A541",
+    "Forêt aléatoire": "#2A7F62", "Régression logistique": "#A0A7B4",
+}
+
+
 def trouver_dataset(client, nom):
-    for dataset in client.get("/api/v1/dataset/")["result"]:
+    """Crée ou met à jour un dataset à partir de sa requête SQL."""
+    sql = " ".join(REQUETES[nom].split())
+    for dataset in client.get(f"/api/v1/dataset/{PAGE}")["result"]:
         if dataset["table_name"] == nom and dataset.get("schema") == "service":
+            client.put(f"/api/v1/dataset/{dataset['id']}", {"sql": sql})
+            client.put(f"/api/v1/dataset/{dataset['id']}/refresh", {})
             return dataset["id"]
     dataset = client.post("/api/v1/dataset/", {
-        "database": BASE_ID,
-        "schema": "service",
-        "table_name": nom,
+        "database": BASE_ID, "schema": "service", "table_name": nom, "sql": sql,
     })
     return dataset["id"]
 
 
-def trouver_dataset_source(client):
-    # Dataset virtuel : un seul texte, affiché comme une ligne de tableau.
-    # (Les types markdown et handlebars ne s'affichent pas dans Superset 4.1.)
-    sql = (
-        "SELECT 'Données météo : Open-Meteo (licence CC BY 4.0, usage non commercial). "
-        "Pipeline Kappa : Kafka, Bronze, Silver, Gold, PostgreSQL de service.' AS source"
-    )
-    for dataset in client.get("/api/v1/dataset/")["result"]:
-        if dataset["table_name"] == "source_donnees" and dataset.get("schema") == "service":
-            return dataset["id"]
-    dataset = client.post("/api/v1/dataset/", {
-        "database": BASE_ID,
-        "schema": "service",
-        "table_name": "source_donnees",
-        "sql": sql,
-    })
-    return dataset["id"]
+def mesure(sql, nom):
+    """Une mesure calculée, avec le nom affiché dans la légende."""
+    return {"expressionType": "SQL", "sqlExpression": sql, "label": nom, "optionName": f"metric_{nom}"}
 
 
-def trouver_dataset_cube(client):
-    # Vue lisible du cube Spark SQL : une ligne par région, mois agrégé (mois = 0).
-    sql = (
-        "SELECT region, "
-        "round(max(CASE WHEN indicateur = 'deficit_moyen' THEN valeur END)::numeric, 2) AS deficit_moyen_mm, "
-        "round(max(CASE WHEN indicateur = 'part_alertes' THEN valeur END)::numeric, 3) AS part_jours_alerte, "
-        "round(max(CASE WHEN indicateur = 'pluie_cumulee' THEN valeur END)::numeric, 1) AS pluie_cumulee_mm, "
-        "round(max(CASE WHEN indicateur = 'et0_cumulee' THEN valeur END)::numeric, 1) AS et0_cumulee_mm "
-        "FROM service.cube_region_mois WHERE mois = 0 GROUP BY region "
-        "ORDER BY part_jours_alerte DESC"
-    )
-    for dataset in client.get("/api/v1/dataset/")["result"]:
-        if dataset["table_name"] == "cube_region" and dataset.get("schema") == "service":
-            return dataset["id"]
-    dataset = client.post("/api/v1/dataset/", {
-        "database": BASE_ID,
-        "schema": "service",
-        "table_name": "cube_region",
-        "sql": sql,
-    })
-    return dataset["id"]
-
-
-def trouver_chart(client, nom):
-    for chart in client.get("/api/v1/chart/")["result"]:
-        if chart["slice_name"] == nom:
-            return chart["id"]
-    return None
-
-
-def requete_base(**options):
-    requete = {
-        "columns": [], "metrics": [], "filters": [], "orderby": [],
-        "row_limit": 1000, "time_range": "No filter", "granularity": None,
-        "annotation_layers": [], "extras": {"having": "", "where": ""},
-        "applied_time_extras": {}, "post_processing": [], "time_offsets": [],
-    }
-    requete.update(options)
-    return requete
-
-
-def contexte_requete(dataset_id, params, requete):
-    # Sans ce contexte enregistre, le dashboard affiche des blocs vides.
+def contexte_requete(dataset_id, params):
+    colonnes = params.get("all_columns") or [
+        c for c in [params.get("x_axis"), params.get("entity"), params.get("series")] if c
+    ]
+    groupes = params.get("groupby") or []
+    colonnes = colonnes + (groupes if isinstance(groupes, list) else [groupes])
+    mesures = params.get("metrics") or [
+        params[c] for c in ("metric", "x", "y", "size") if isinstance(params.get(c), dict)
+    ]
     return json.dumps({
         "datasource": {"id": dataset_id, "type": "table"},
         "force": False,
-        "queries": [requete],
+        "queries": [{
+            "columns": colonnes, "metrics": mesures, "filters": [],
+            "orderby": [json.loads(o) for o in params.get("order_by_cols", [])],
+            "row_limit": params.get("row_limit", 1000), "extras": {"having": "", "where": ""},
+        }],
         "form_data": params,
         "result_type": "full",
         "result_format": "json",
     })
 
 
-def creer_chart(client, nom, viz_type, dataset_id, params, requete):
-    params = dict(params)
-    params["datasource"] = f"{dataset_id}__table"
-    params["viz_type"] = viz_type
-    existant = trouver_chart(client, nom)
-    if existant:
-        identifiant = existant
-        print(f"Graphique deja present : {nom} ({existant})")
-    else:
-        chart = client.post("/api/v1/chart/", {
-            "slice_name": nom,
-            "viz_type": viz_type,
-            # API Superset 4 : identifiant et type de la source, pas une chaîne.
-            "datasource_id": dataset_id,
-            "datasource_type": "table",
-            "params": json.dumps(params),
-        })
-        identifiant = chart["id"]
-        print(f"Graphique cree : {nom} ({identifiant})")
-    client.put(f"/api/v1/chart/{identifiant}", {
+def creer_chart(client, nom, viz_type, dataset, params, ancien=None):
+    """Crée le graphique, ou met à jour celui qui porte ce nom (ou son ancien nom)."""
+    dataset_id = DATASETS[dataset]
+    params = {"adhoc_filters": [], **params, "datasource": f"{dataset_id}__table", "viz_type": viz_type}
+    contenu = {
+        "slice_name": nom,
         "viz_type": viz_type,
         "datasource_id": dataset_id,
         "datasource_type": "table",
         "params": json.dumps(params),
-        "query_context": contexte_requete(dataset_id, params, requete),
-    })
+        "query_context": contexte_requete(dataset_id, params),
+    }
+    existants = {c["slice_name"]: c["id"] for c in client.get(f"/api/v1/chart/{PAGE}")["result"]}
+    identifiant = existants.get(nom) or existants.get(ancien)
+    if identifiant:
+        client.put(f"/api/v1/chart/{identifiant}", contenu)
+    else:
+        identifiant = client.post("/api/v1/chart/", contenu)["id"]
+    print(f"Graphique pret : {nom} ({identifiant})")
     return identifiant
 
 
-def construire_position(graphiques):
-    lignes = [
-        ("ROW-1", ["alertes", "cultures"]),
-        ("ROW-2", ["regions"]),
-        ("ROW-3", ["table"]),
-        ("ROW-4", ["modeles"]),
-        ("ROW-5", ["cube"]),
-        ("ROW-6", ["source"]),
-    ]
+def tableau(colonnes, tri, lignes=25, **options):
+    return {"query_mode": "raw", "all_columns": colonnes, "row_limit": lignes,
+            "order_by_cols": [json.dumps(tri)] if tri else [], "show_cell_bars": False, **options}
+
+
+def barres(axe, mesures, **options):
+    return {"x_axis": axe, "metrics": mesures, "groupby": [], "row_limit": 1000,
+            "x_axis_sort_asc": True, "x_axis_sort": axe, "show_legend": len(mesures) > 1,
+            "rich_tooltip": True, "show_value": True, "y_axis_format": ".0f", **options}
+
+
+def nuage(entite, serie, x, y, taille, titre_x, titre_y, **options):
+    return {"entity": entite, "series": serie, "x": x, "y": y, "size": taille,
+            "x_axis_label": titre_x, "y_axis_label": titre_y, "x_axis_title_margin": 30,
+            "y_axis_title_margin": 40, "row_limit": 1000, "opacity": 0.7, "show_legend": True, **options}
+
+
+def construire_position(titre, lignes):
+    """Place les blocs. Un bloc : (texte, largeur, hauteur) ou (id de graphique, largeur, hauteur)."""
     position = {
         "DASHBOARD_VERSION_KEY": "v2",
         "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
-        "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": [r[0] for r in lignes], "parents": ["ROOT_ID"]},
-        "HEADER_ID": {"type": "HEADER", "id": "HEADER_ID", "meta": {"text": "IrrigationFlow Maroc"}},
+        "GRID_ID": {"type": "GRID", "id": "GRID_ID", "parents": ["ROOT_ID"],
+                    "children": [f"ROW-{n}" for n in range(len(lignes))]},
+        "HEADER_ID": {"type": "HEADER", "id": "HEADER_ID", "meta": {"text": titre}},
     }
-    for identifiant_ligne, cles in lignes:
-        position[identifiant_ligne] = {
-            "type": "ROW", "id": identifiant_ligne,
-            "children": [f"CHART-{cle}" for cle in cles],
-            "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"},
-        }
-    for cle, identifiant, largeur, hauteur, ligne in [
-        ("alertes", graphiques["alertes"], 4, 40, "ROW-1"),
-        ("cultures", graphiques["cultures"], 8, 40, "ROW-1"),
-        ("regions", graphiques["regions"], 12, 35, "ROW-2"),
-        ("table", graphiques["table"], 12, 50, "ROW-3"),
-        ("modeles", graphiques["modeles"], 12, 25, "ROW-4"),
-        ("cube", graphiques["cube"], 12, 35, "ROW-5"),
-        ("source", graphiques["source"], 12, 15, "ROW-6"),
-    ]:
-        position[f"CHART-{cle}"] = {
-            "type": "CHART",
-            "id": f"CHART-{cle}",
-            "children": [],
-            "parents": ["ROOT_ID", "GRID_ID", ligne],
-            "meta": {"chartId": identifiant, "width": largeur, "height": hauteur},
+    for n, blocs in enumerate(lignes):
+        parents = ["ROOT_ID", "GRID_ID"]
+        cles = []
+        for m, (contenu, largeur, hauteur) in enumerate(blocs):
+            texte = isinstance(contenu, str)
+            cle = f"{'MARKDOWN' if texte else 'CHART'}-{n}-{m}"
+            cles.append(cle)
+            position[cle] = {
+                "type": "MARKDOWN" if texte else "CHART", "id": cle, "children": [],
+                "parents": [*parents, f"ROW-{n}"],
+                "meta": {"width": largeur, "height": hauteur,
+                         **({"code": contenu} if texte else {"chartId": contenu})},
+            }
+        position[f"ROW-{n}"] = {
+            "type": "ROW", "id": f"ROW-{n}", "children": cles, "parents": parents,
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
         }
     return position
+
+
+def publier_dashboard(client, titre, slug, lignes, ancien=None):
+    existants = {d["dashboard_title"]: d["id"] for d in client.get(f"/api/v1/dashboard/{PAGE}")["result"]}
+    identifiant = existants.get(titre) or existants.get(ancien)
+    if not identifiant:
+        identifiant = client.post("/api/v1/dashboard/", {"dashboard_title": titre, "published": True})["id"]
+    position = construire_position(titre, lignes)
+    client.put(f"/api/v1/dashboard/{identifiant}", {
+        "dashboard_title": titre,
+        "slug": slug,
+        "position_json": json.dumps(position),
+        # Superset rattache les graphiques au dashboard a partir de
+        # json_metadata.positions (champ meta.chartId de chaque bloc).
+        "json_metadata": json.dumps({
+            "positions": position, "default_filters": "{}", "label_colors": COULEURS,
+        }),
+        "published": True,
+    })
+    print(f"Dashboard pret : {URL}/superset/dashboard/{slug}/")
+
+
+def dashboard_du_jour(client):
+    alertes = creer_chart(
+        client, "Parcelles à irriguer aujourd'hui", "big_number_total", "jour_a_irriguer",
+        {"metric": mesure("COUNT(*)", "Parcelles"), "subheader": "déficit prévu > 25 mm et sol < 0,15",
+         "y_axis_format": ",d"},
+        ancien="Parcelles en alerte (live)",
+    )
+    suivi = creer_chart(
+        client, "Dernier calcul", "table", "jour_suivi",
+        tableau(["Calculé le", "Parcelles suivies", "Points météo", "Données incomplètes",
+                 "Alertes (règle)", "Alertes (modèle)"], None, 5),
+        ancien="Suivi live - derniere execution",
+    )
+    regle = creer_chart(
+        client, "La règle en image : en haut à gauche, il faut irriguer", "bubble_v2", "jour_parcelles",
+        nuage("Parcelle", "Décision", mesure('MAX("Humidité sol")', "Humidité du sol"),
+              mesure('MAX("Déficit (mm)")', "Déficit prévu (mm)"), mesure("1", "Taille"),
+              "Humidité du sol (sec à gauche, seuil 0,15)", "Déficit prévu sur 7 jours, en mm (seuil 25)",
+              max_bubble_size="10", x_axis_format=".2f", y_axis_format=",.0f"),
+    )
+    regions = creer_chart(
+        client, "Déficit d'eau prévu par région (moyenne, mm)", "echarts_timeseries_bar", "jour_parcelles",
+        barres("Région", [mesure('AVG("Déficit (mm)")', "Déficit prévu (mm)")],
+               orientation="horizontal", x_axis_sort="Déficit prévu (mm)"),
+        ancien="Alertes live par region",
+    )
+    a_irriguer = creer_chart(
+        client, "Liste des parcelles à irriguer (déficit prévu sur 7 jours)", "table", "jour_a_irriguer",
+        tableau(["Parcelle", "Région", "Culture", "Déficit (mm)", "Humidité sol",
+                 "Probabilité modèle"], ["Déficit (mm)", False], 180),
+        ancien="Parcelles a irriguer (live)",
+    )
+    toutes = creer_chart(
+        client, "Toutes les parcelles suivies (recherche possible)", "table", "jour_parcelles",
+        tableau(["Parcelle", "Région", "Culture", "Déficit (mm)", "Humidité sol",
+                 "Probabilité modèle", "Décision"], ["Parcelle", True], 1000,
+                include_search=True, page_length=10),
+        ancien="Parcelles a surveiller - modele (live)",
+    )
+    publier_dashboard(client, "IrrigationFlow Maroc - Décision du jour", "decision", [
+        [("## Que faut-il irriguer cette semaine ?\n"
+          "Météo d'aujourd'hui et prévision à 7 jours, recalculées toutes les heures. "
+          "Pour l'historique, voir [Analyse 2015-2025](/superset/dashboard/analyse/).", 12, 14)],
+        [(alertes, 4, 28), (suivi, 8, 28)],
+        [(regle, 7, 55), (regions, 5, 55)],
+        [(a_irriguer, 12, 48)],
+        [(toutes, 12, 65)],
+        [(SOURCE, 12, 16)],
+    ], ancien="IrrigationFlow Maroc")
+
+
+def dashboard_analyse(client):
+    alertes = creer_chart(
+        client, "Parcelles en alerte au 23 novembre 2025", "big_number_total", "histo_alertes",
+        {"metric": mesure("COUNT(*)", "Parcelles"), "subheader": "dernier jour dont on connaît la suite",
+         "y_axis_format": ",d"},
+        ancien="Parcelles en alerte",
+    )
+    pluie = creer_chart(
+        client, "Pluie moyenne par an", "big_number_total", "histo_annees",
+        {"metric": mesure("AVG(pluie)", "Pluie"), "subheader": "mm par an, de 2015 à 2024", "y_axis_format": ".0f"},
+    )
+    et0 = creer_chart(
+        client, "Eau évaporée par an (ET0)", "big_number_total", "histo_annees",
+        {"metric": mesure("AVG(et0)", "ET0"), "subheader": "mm par an, de 2015 à 2024", "y_axis_format": ".0f"},
+    )
+    besoin = creer_chart(
+        client, "Quand faut-il irriguer ? Part des jours où l'eau manque (%)", "echarts_timeseries_bar",
+        "histo_saison", barres("Mois", [mesure("MAX(part_besoin)", "Jours avec besoin (%)")]),
+    )
+    annees = creer_chart(
+        client, "Pluie reçue et eau évaporée, par année (mm)", "echarts_timeseries_bar", "histo_annees",
+        barres("Année", [mesure("MAX(pluie)", "Pluie"), mesure("MAX(et0)", "Eau évaporée (ET0)")],
+               xAxisForceCategorical=True),
+    )
+    chaleur = creer_chart(
+        client, "Où et quand l'eau manque : région x mois (% des jours)", "heatmap_v2", "histo_region_mois",
+        {"x_axis": "Mois", "groupby": "Région", "metric": mesure("MAX(part_besoin)", "Jours avec besoin (%)"),
+         "sort_x_axis": "alpha_asc", "sort_y_axis": "value_asc", "normalize_across": "heatmap",
+         "linear_color_scheme": "oranges", "legend_type": "continuous", "show_legend": True,
+         "show_values": True, "show_percentage": False, "y_axis_format": ",.0f", "row_limit": 1000,
+         "xscale_interval": 1, "yscale_interval": 1, "left_margin": "auto", "bottom_margin": "auto",
+         "value_bounds": [0, 100], "border_radius": 0},
+        ancien="Cube analytique par region",
+    )
+    carte = creer_chart(
+        client, "Les 180 parcelles : plus le cercle est grand, plus l'eau manque souvent", "bubble_v2",
+        "histo_carte",
+        nuage("Parcelle", "Région", mesure("MAX(longitude)", "Longitude"), mesure("MAX(latitude)", "Latitude"),
+              mesure("MAX(part_besoin)", "Jours avec besoin (%)"), "Longitude (ouest à gauche)",
+              "Latitude (nord en haut)", max_bubble_size="25", x_axis_format=".0f", y_axis_format=".0f",
+              truncateYAxis=True, y_axis_bounds=[25, 37]),
+    )
+    cultures = creer_chart(
+        client, "Alertes du 23 novembre 2025 par culture", "echarts_timeseries_bar", "histo_alertes",
+        barres("Culture", [mesure("COUNT(*)", "Parcelles en alerte")]),
+        ancien="Alertes par culture",
+    )
+    liste = creer_chart(
+        client, "Parcelles en alerte au 23 novembre 2025 (déficit des 7 jours précédents)", "table", "histo_alertes",
+        tableau(["Parcelle", "Région", "Culture", "Déficit (mm)", "Pluie (mm)", "Humidité sol"],
+                ["Déficit (mm)", False]),
+        ancien="Parcelles a irriguer en priorite",
+    )
+    modeles = creer_chart(
+        client, "Quel modèle est le meilleur ? Scores sur 2024-2025", "echarts_timeseries_bar", "histo_modeles",
+        barres("Mesure", [mesure("MAX(valeur)", "Score")], groupby=["Modèle"], show_legend=True,
+               y_axis_format=".2f"),
+        ancien="Scores des modeles",
+    )
+    modele_mois = creer_chart(
+        client, "Besoins retrouvés par le modèle, mois par mois (rappel, %)", "echarts_timeseries_line",
+        "histo_modele_mois",
+        barres("Mois", [mesure("MAX(rappel)", "Rappel (%)")], groupby=["Modèle"], show_legend=True,
+               show_value=False, markerEnabled=True, markerSize=6),
+    )
+    publier_dashboard(client, "IrrigationFlow Maroc - Analyse 2015-2025", "analyse", [
+        [("## Comprendre 11 ans de météo agricole\n"
+          "Ces graphiques décrivent le **passé** (2015 à novembre 2025) : ils servent à comparer et à "
+          "entraîner le modèle. Pour agir, voir [Décision du jour](/superset/dashboard/decision/).", 12, 14)],
+        [(pluie, 4, 26), (et0, 4, 26), (alertes, 4, 26)],
+        [(besoin, 6, 50), (annees, 6, 50)],
+        [(chaleur, 12, 65)],
+        [(carte, 12, 70)],
+        [("## Le modèle est-il fiable ?\nIl apprend sur 2015-2023, puis il est noté sur 2024-2025. "
+          "Il est très bon en été et moins sûr de novembre à janvier.", 12, 14)],
+        [(modeles, 6, 50), (modele_mois, 6, 50)],
+        [("## Dernier jour de l'historique : 23 novembre 2025\n"
+          "Ces alertes ne concernent **pas** la semaine en cours.", 12, 14)],
+        [(cultures, 5, 45), (liste, 7, 45)],
+        [(SOURCE, 12, 16)],
+    ])
 
 
 def main() -> None:
@@ -234,106 +430,18 @@ def main() -> None:
     client.connecter()
     print("Connexion Superset OK.")
 
-    global BASE_ID
+    global BASE_ID, DATASETS, SOURCE
     BASE_ID = trouver_base(client)
-    print(f"Base de service : {BASE_ID}")
+    DATASETS = {nom: trouver_dataset(client, nom) for nom in REQUETES}
+    print(f"Jeux de donnees prets : {len(DATASETS)}")
 
-    dataset_alertes = trouver_dataset(client, "alertes")
-    dataset_region = trouver_dataset(client, "kpi_region")
-    dataset_meteo = trouver_dataset(client, "meteo_journalier")
-    dataset_modeles = trouver_dataset(client, "metriques_modele")
-    dataset_cube = trouver_dataset_cube(client)
-    dataset_source = trouver_dataset_source(client)
-    print("Jeux de donnees prets.")
-
-    graphiques = {
-        "alertes": creer_chart(
-            client, "Parcelles en alerte", "big_number_total", dataset_alertes,
-            {"metric": "count", "adhoc_filters": [], "subheader": "parcelles"},
-            requete_base(metrics=["count"]),
-        ),
-        "regions": creer_chart(
-            client, "Alertes par region", "table", dataset_region,
-            {"query_mode": "raw",
-             "all_columns": ["region", "nb_parcelles", "nb_alertes", "deficit_moyen", "humidite_sol_moyenne"],
-             "adhoc_filters": [], "row_limit": 20,
-             "order_by_cols": ["[\"nb_alertes\", false]"]},
-            requete_base(
-                columns=["region", "nb_parcelles", "nb_alertes", "deficit_moyen", "humidite_sol_moyenne"],
-                row_limit=20, orderby=[["nb_alertes", False]],
-            ),
-        ),
-        "cultures": creer_chart(
-            client, "Alertes par culture", "echarts_timeseries_bar", dataset_alertes,
-            {"x_axis": "culture", "metrics": ["count"], "groupby": [], "adhoc_filters": []},
-            requete_base(columns=["culture"], metrics=["count"]),
-        ),
-        "table": creer_chart(
-            client, "Parcelles a irriguer en priorite", "table", dataset_alertes,
-            {"query_mode": "raw",
-             "all_columns": ["code_parcelle", "region", "culture", "deficit_hydrique_7j", "pluie_7j", "humidite_sol_moy"],
-             "adhoc_filters": [], "row_limit": 25,
-             "order_by_cols": ["[\"deficit_hydrique_7j\", false]"]},
-            requete_base(
-                columns=["code_parcelle", "region", "culture", "deficit_hydrique_7j", "pluie_7j", "humidite_sol_moy"],
-                row_limit=25, orderby=[["deficit_hydrique_7j", False]],
-            ),
-        ),
-    }
-
-    # Un graphique sur les scores des modèles, pour la partie MLOps.
-    graphiques["modeles"] = creer_chart(
-        client, "Scores des modeles", "table", dataset_modeles,
-        {"query_mode": "raw", "all_columns": ["modele", "auc", "f1", "precision", "rappel"],
-         "adhoc_filters": [], "row_limit": 10},
-        requete_base(
-            columns=["modele", "auc", "f1", "precision", "rappel"], row_limit=10,
-        ),
+    # Attribution de la source, obligatoire avec la licence CC BY 4.0.
+    SOURCE = creer_chart(
+        client, "Source des données", "table", "source_donnees",
+        tableau(["source"], None, 1), ancien="Source des donnees",
     )
-
-    # Cube analytique Spark SQL (région x mois x indicateur), synthèse par région.
-    graphiques["cube"] = creer_chart(
-        client, "Cube analytique par region", "table", dataset_cube,
-        {"query_mode": "raw",
-         "all_columns": ["region", "deficit_moyen_mm", "part_jours_alerte", "pluie_cumulee_mm", "et0_cumulee_mm"],
-         "adhoc_filters": [], "row_limit": 20,
-         "order_by_cols": ["[\"part_jours_alerte\", false]"]},
-        requete_base(
-            columns=["region", "deficit_moyen_mm", "part_jours_alerte", "pluie_cumulee_mm", "et0_cumulee_mm"],
-            row_limit=20, orderby=[["part_jours_alerte", False]],
-        ),
-    )
-
-    # Bloc texte d'attribution de la source (obligatoire, licence CC BY 4.0).
-    graphiques["source"] = creer_chart(
-        client, "Source des donnees", "table", dataset_source,
-        {"query_mode": "raw", "all_columns": ["source"],
-         "adhoc_filters": [], "row_limit": 1},
-        requete_base(columns=["source"], row_limit=1),
-    )
-
-    dashboards = client.get("/api/v1/dashboard/")["result"]
-    existant = next((d for d in dashboards if d["dashboard_title"] == "IrrigationFlow Maroc"), None)
-    if existant:
-        identifiant = existant["id"]
-        print(f"Dashboard existant : {identifiant}")
-    else:
-        dashboard = client.post("/api/v1/dashboard/", {
-            "dashboard_title": "IrrigationFlow Maroc",
-            "published": True,
-        })
-        identifiant = dashboard["id"]
-        print(f"Dashboard cree : {identifiant}")
-
-    position = construire_position(graphiques)
-    client.put(f"/api/v1/dashboard/{identifiant}", {
-        "position_json": json.dumps(position),
-        # Superset rattache les graphiques au dashboard a partir de
-        # json_metadata.positions (champ meta.chartId de chaque bloc).
-        "json_metadata": json.dumps({"positions": position, "default_filters": "{}"}),
-        "published": True,
-    })
-    print(f"Dashboard pret : {URL}/superset/dashboard/{identifiant}/")
+    dashboard_du_jour(client)
+    dashboard_analyse(client)
 
 
 if __name__ == "__main__":

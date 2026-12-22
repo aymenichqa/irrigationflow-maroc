@@ -1,211 +1,1304 @@
 {
   "uid": "irrigationflow",
   "title": "IrrigationFlow Maroc - monitoring",
-  "tags": ["irrigation", "meteo", "maroc"],
+  "tags": [
+    "irrigation",
+    "meteo",
+    "maroc"
+  ],
   "timezone": "Africa/Casablanca",
   "schemaVersion": 39,
   "refresh": "1m",
-  "time": { "from": "now-2y", "to": "now" },
-  "annotations": { "list": [] },
+  "time": {
+    "from": "now-2y",
+    "to": "now"
+  },
+  "annotations": {
+    "list": []
+  },
   "editable": true,
   "panels": [
     {
-      "id": 1,
+      "id": 10,
+      "type": "row",
+      "title": "Décision du jour : vraie météo et prévision à 7 jours",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 11,
       "type": "stat",
-      "title": "Parcelles en alerte",
-      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
-      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "title": "À irriguer aujourd'hui",
+      "description": "Règle du projet appliquée à la prévision Open-Meteo des 7 prochains jours : ET0 - pluie > 25 mm et humidité du sol < 0,15.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
       "targets": [
         {
           "refId": "A",
-          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-          "rawSql": "SELECT COUNT(*) AS \"alertes\" FROM service.alertes",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT COUNT(*) AS \"alertes_live\" FROM service.alertes_live WHERE alerte_prevision = 1",
           "format": "table"
         }
       ],
       "options": {
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "auto",
         "textMode": "auto"
       },
       "fieldConfig": {
-        "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "red" } },
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Probabilité max",
+      "description": "Probabilité d'alerte la plus élevée donnée par la forêt aléatoire pour la date du jour.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT MAX(probabilite_modele) AS \"probabilite_max\" FROM service.alertes_live",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.3
+              },
+              {
+                "color": "red",
+                "value": 0.5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Date des données",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT to_char(MAX(date_donnees), 'YYYY-MM-DD') AS \"date_live\" FROM service.suivi_live",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Dernier calcul",
+      "description": "Heure locale du Maroc. Le DAG Airflow irrigationflow_live tourne chaque heure.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT to_char(MAX(calcule_le), 'DD/MM HH24:MI') AS \"derniere_execution\" FROM service.suivi_live",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Âge du calcul",
+      "description": "Vert : moins de 90 minutes. Rouge : plus de 3 heures, la chaîne live est arrêtée et les alertes affichées sont périmées.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT EXTRACT(EPOCH FROM ((now() AT TIME ZONE 'Africa/Casablanca') - MAX(calcule_le))) / 60 AS \"age\" FROM service.suivi_live",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 90
+              },
+              {
+                "color": "red",
+                "value": 180
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 21,
+      "type": "stat",
+      "title": "Incomplètes",
+      "description": "Parcelles pour lesquelles on ne conclut pas (jours ou prévisions manquants).",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT parcelles_incompletes AS \"incompletes\" FROM service.suivi_live",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 17,
+      "type": "barchart",
+      "title": "Alertes prévision par région (live)",
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 5
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT region, COUNT(*) AS \"alertes\" FROM service.alertes_live WHERE alerte_prevision = 1 GROUP BY region ORDER BY alertes DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "showValue": "auto"
+      }
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "Parcelles à irriguer en priorité (live)",
+      "gridPos": {
+        "h": 9,
+        "w": 16,
+        "x": 8,
+        "y": 5
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT code_parcelle, region, culture, ROUND(deficit_futur_7j::numeric, 1) AS deficit_prevu_7j, ROUND(humidite_sol_moy::numeric, 3) AS humidite_sol, ROUND(probabilite_modele::numeric, 3) AS probabilite_modele FROM service.alertes_live WHERE alerte_prevision = 1 ORDER BY probabilite_modele DESC, deficit_futur_7j DESC LIMIT 15",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "Parcelles à surveiller (live, top probabilité du modèle)",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT code_parcelle, region, culture, alerte_prevision, ROUND(probabilite_modele::numeric, 3) AS probabilite_modele, ROUND(humidite_sol_moy::numeric, 3) AS humidite_sol, ROUND(deficit_hydrique_7j::numeric, 1) AS deficit_7j FROM service.alertes_live ORDER BY probabilite_modele DESC, deficit_hydrique_7j DESC LIMIT 15",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Température et humidité du sol (live, 31 jours)",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 23
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT date AS time, AVG(temperature_moy) AS \"temperature_live\" FROM service.meteo_live_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT date AS time, AVG(humidite_sol_moy) * 100 AS \"humidite_sol_pct_live\" FROM service.meteo_live_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "timeFrom": "31d"
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Pluie et évapotranspiration (live, 31 jours)",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 23
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT date AS time, AVG(pluie_mm) AS \"pluie_live\" FROM service.meteo_live_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT date AS time, AVG(et0_mm) AS \"et0_live\" FROM service.meteo_live_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "timeFrom": "31d"
+    },
+    {
+      "id": 30,
+      "type": "row",
+      "title": "Qualité des données : contrôles Great Expectations",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 32
+      },
+      "panels": []
+    },
+    {
+      "id": 31,
+      "type": "stat",
+      "title": "Contrôle du direct",
+      "description": "Résultat du dernier contrôle Great Expectations sur le direct.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 33
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT succes::int AS \"direct\" FROM service.qualite_flux WHERE flux = 'Direct'",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                },
+                "0": {
+                  "text": "ÉCHEC",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 32,
+      "type": "stat",
+      "title": "Contrôle historique",
+      "description": "Résultat du dernier contrôle Great Expectations sur l'historique.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 33
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT succes::int AS \"historique\" FROM service.qualite_flux WHERE flux = 'Historique'",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                },
+                "0": {
+                  "text": "ÉCHEC",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 33,
+      "type": "stat",
+      "title": "Mesures valides",
+      "description": "Mesures horaires gardées en Silver (historique).",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 37
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT lignes_valides AS \"valides\" FROM service.qualite_flux WHERE flux = 'Historique'",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 34,
+      "type": "stat",
+      "title": "Mesures rejetées",
+      "description": "Mesures horaires refusées par Silver (historique), gardées à part avec leur motif.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 37
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT lignes_rejetees AS \"rejetees\" FROM service.qualite_flux WHERE flux = 'Historique'",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 35,
+      "type": "table",
+      "title": "Contrôles à l'entrée de Silver (exigé : 99 % de lignes conformes)",
+      "gridPos": {
+        "h": 8,
+        "w": 16,
+        "x": 8,
+        "y": 33
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT colonne AS \"mesure\", controle AS \"contrôle\", MAX(part_conforme_pct) FILTER (WHERE flux = 'Direct') AS \"direct (%)\", MAX(part_conforme_pct) FILTER (WHERE flux = 'Historique') AS \"historique (%)\" FROM service.qualite_regles GROUP BY 1, 2 ORDER BY 2, 1",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "deficit_hydrique_7j",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 22,
+      "type": "row",
+      "title": "Historique 2015-2025 : pour comprendre, pas pour décider aujourd'hui",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 41
+      },
+      "panels": []
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Alertes au 23/11/2025",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 42
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT COUNT(*) AS \"alertes\" FROM service.alertes",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
         "overrides": []
       }
     },
     {
       "id": 2,
       "type": "stat",
-      "title": "Points de grille suivis",
-      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
-      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "title": "Points météo (historique)",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 42
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
       "targets": [
         {
           "refId": "A",
-          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
           "rawSql": "SELECT COUNT(DISTINCT point_id) AS \"points\" FROM service.meteo_journalier",
           "format": "table"
         }
       ],
       "options": {
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "textMode": "auto"
       },
-      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
     },
     {
       "id": 3,
       "type": "stat",
-      "title": "Régions couvertes",
-      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
-      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "title": "Régions (historique)",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 42
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
       "targets": [
         {
           "refId": "A",
-          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
           "rawSql": "SELECT COUNT(DISTINCT region) AS \"regions\" FROM service.meteo_journalier",
           "format": "table"
         }
       ],
       "options": {
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "textMode": "auto"
       },
-      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
-    },
-    {
-      "id": 4,
-      "type": "text",
-      "title": "Source des données",
-      "gridPos": { "h": 4, "w": 8, "x": 12, "y": 0 },
-      "options": {
-        "mode": "markdown",
-        "content": "Données météo : [Open-Meteo](https://open-meteo.com/), licence CC BY 4.0, usage non commercial.\n\nPipeline Kappa : Kafka -> Bronze -> Silver -> Gold -> PostgreSQL de service."
-      }
-    },
-    {
-      "id": 5,
-      "type": "timeseries",
-      "title": "Température et humidité du sol (moyenne nationale)",
-      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 4 },
-      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-          "rawSql": "SELECT date AS time, AVG(temperature_moy) AS \"temperature\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
-          "format": "time_series"
-        },
-        {
-          "refId": "B",
-          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-          "rawSql": "SELECT date AS time, AVG(humidite_sol_moy) * 100 AS \"humidite_sol_pct\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
-          "format": "time_series"
-        }
-      ],
       "fieldConfig": {
-        "defaults": { "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 8 } },
-        "overrides": []
-      },
-      "options": {
-        "legend": { "displayMode": "list", "placement": "bottom" },
-        "tooltip": { "mode": "multi", "sort": "none" }
-      }
-    },
-    {
-      "id": 6,
-      "type": "timeseries",
-      "title": "Pluie et évapotranspiration (moyenne nationale)",
-      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 4 },
-      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-          "rawSql": "SELECT date AS time, AVG(pluie_mm) AS \"pluie\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
-          "format": "time_series"
+        "defaults": {
+          "unit": "short"
         },
-        {
-          "refId": "B",
-          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-          "rawSql": "SELECT date AS time, AVG(et0_mm) AS \"et0\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
-          "format": "time_series"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": { "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 8 } },
         "overrides": []
-      },
-      "options": {
-        "legend": { "displayMode": "list", "placement": "bottom" },
-        "tooltip": { "mode": "multi", "sort": "none" }
       }
-    },
-    {
-      "id": 7,
-      "type": "barchart",
-      "title": "Parcelles en alerte par région",
-      "gridPos": { "h": 9, "w": 8, "x": 0, "y": 13 },
-      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-          "rawSql": "SELECT region, COUNT(*) AS \"alertes\" FROM service.alertes GROUP BY region ORDER BY alertes DESC",
-          "format": "table"
-        }
-      ],
-      "fieldConfig": { "defaults": {}, "overrides": [] },
-      "options": { "orientation": "horizontal", "showValue": "auto" }
-    },
-    {
-      "id": 8,
-      "type": "table",
-      "title": "Parcelles à irriguer en priorité",
-      "gridPos": { "h": 9, "w": 16, "x": 8, "y": 13 },
-      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
-          "rawSql": "SELECT code_parcelle, region, culture, deficit_hydrique_7j, pluie_7j, humidite_sol_moy FROM service.alertes ORDER BY deficit_hydrique_7j DESC LIMIT 20",
-          "format": "table"
-        }
-      ],
-      "fieldConfig": { "defaults": {}, "overrides": [] },
-      "options": { "showHeader": true, "sortBy": [{ "displayName": "deficit_hydrique_7j", "desc": true }] }
     },
     {
       "id": 9,
       "type": "stat",
-      "title": "Dernière date météo chargée",
+      "title": "Fin de l'historique",
       "description": "Dernier jour météo présent dans la couche de service. Le rafraîchissement du dashboard est à 1 minute ; la date avance après chaque exécution du pipeline.",
-      "gridPos": { "h": 4, "w": 12, "x": 0, "y": 22 },
-      "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 42
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
       "targets": [
         {
           "refId": "A",
-          "datasource": { "type": "postgres", "uid": "irrigationflow-ds" },
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
           "rawSql": "SELECT to_char(MAX(date), 'YYYY-MM-DD') AS \"derniere_date\" FROM service.meteo_journalier",
           "format": "table"
         }
       ],
       "options": {
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "textMode": "auto"
       },
-      "fieldConfig": { "defaults": {}, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "text",
+      "title": "Source des données",
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 42
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Données météo : [Open-Meteo](https://open-meteo.com/), licence CC BY 4.0, usage non commercial.\n\nRejeu historique : Kafka -> Bronze -> Silver -> Gold -> PostgreSQL de service.\n\nLive : Open-Meteo -> Kafka -> Bronze -> Silver -> Gold -> modèle -> PostgreSQL de service (DAG Airflow horaire)."
+      }
+    },
+    {
+      "id": 7,
+      "type": "barchart",
+      "title": "Alertes au 23/11/2025, par région (historique)",
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 46
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT region, COUNT(*) AS \"alertes\" FROM service.alertes GROUP BY region ORDER BY alertes DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "showValue": "auto"
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Parcelles en alerte au 23/11/2025 (historique)",
+      "gridPos": {
+        "h": 9,
+        "w": 16,
+        "x": 8,
+        "y": 46
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT code_parcelle, region, culture, deficit_hydrique_7j, pluie_7j, humidite_sol_moy FROM service.alertes ORDER BY deficit_hydrique_7j DESC LIMIT 20",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "deficit_hydrique_7j",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Température et humidité du sol (historique, moyenne nationale)",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 55
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT date AS time, AVG(temperature_moy) AS \"temperature\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT date AS time, AVG(humidite_sol_moy) * 100 AS \"humidite_sol_pct\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Pluie et évapotranspiration (historique, moyenne nationale)",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 55
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "irrigationflow-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT date AS time, AVG(pluie_mm) AS \"pluie\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "postgres",
+            "uid": "irrigationflow-ds"
+          },
+          "rawSql": "SELECT date AS time, AVG(et0_mm) AS \"et0\" FROM service.meteo_journalier GROUP BY date ORDER BY date",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
     }
-  ]
+  ],
+  "version": 2
 }
