@@ -64,8 +64,10 @@ def verifier(identifiant: int) -> None:
             service = curseur.fetchone()[0]
             curseur.execute("SELECT COUNT(*) FROM service.alertes WHERE parcelle_id = %s;", (identifiant,))
             alertes = curseur.fetchone()[0]
-    print(f"Parcelle {identifiant} : PostgreSQL source={source}, service={service}, alertes={alertes}")
-    if source == 0 and service == 0 and alertes == 0:
+            curseur.execute("SELECT COUNT(*) FROM service.alertes_live WHERE parcelle_id = %s;", (identifiant,))
+            live = curseur.fetchone()[0]
+    print(f"Parcelle {identifiant} : PostgreSQL source={source}, service={service}, alertes={alertes}, live={live}")
+    if source == 0 and service == 0 and alertes == 0 and live == 0:
         print("Parcelle absente partout : effacement propage jusqu'a la couche de service.")
     elif source == 1:
         print("Parcelle presente dans la source et dans le service (etat normal avant effacement).")

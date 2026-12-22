@@ -24,11 +24,12 @@ GROUP BY culture
 ORDER BY parcelles_en_alerte DESC;
 
 -- 3. Comment évoluent la pluie et l'évapotranspiration, mois par mois, par région ?
+-- Moyenne par point de grille : une région n'a pas plus de pluie parce qu'elle a plus de points.
 SELECT region,
        DATE_FORMAT(date, 'yyyy-MM') AS mois,
-       ROUND(SUM(pluie_mm), 1) AS pluie_totale_mm,
-       ROUND(SUM(et0_mm), 1) AS et0_totale_mm,
-       ROUND(SUM(et0_mm) - SUM(pluie_mm), 1) AS deficit_mm
+       ROUND(SUM(pluie_mm) / COUNT(DISTINCT point_id), 1) AS pluie_totale_mm,
+       ROUND(SUM(et0_mm) / COUNT(DISTINCT point_id), 1) AS et0_totale_mm,
+       ROUND((SUM(et0_mm) - SUM(pluie_mm)) / COUNT(DISTINCT point_id), 1) AS deficit_mm
 FROM gold_meteo
 WHERE date >= '2024-01-01'
 GROUP BY region, DATE_FORMAT(date, 'yyyy-MM')

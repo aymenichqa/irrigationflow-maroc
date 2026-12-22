@@ -42,7 +42,7 @@ docker compose --env-file .env -f infra/docker-compose.yml --profile airflow up 
 | Debezium | `irrigationflow-debezium` | `quay.io/debezium/connect:3.7` | **8084** | CDC de la table parcelles |
 | MLflow | `irrigationflow-mlflow` | `ghcr.io/mlflow/mlflow:v3.18.0` | **5001** | suivi des expériences |
 | Airflow | `irrigationflow-airflow` | `irrigationflow-airflow:latest` | 8080 | orchestration |
-| Superset | `irrigationflow-superset` | `apache/superset:4.1.2` | 8088 | dashboard métier |
+| Superset | `irrigationflow-superset` | `irrigationflow-superset:latest` (base `apache/superset:4.1.2`) | 8088 | dashboard métier |
 | Grafana | `irrigationflow-grafana` | `grafana/grafana-oss:11.3.0` | **3001** | monitoring temps réel |
 
 Les ports 5433, 8084, 5001 et 3001 sont volontaires : les ports habituels
@@ -107,7 +107,11 @@ et Kafka sont intégrés à l'image : aucun téléchargement au moment du job.
 ## Arrêt
 
 ```bash
-# Arrêt simple, les volumes sont conservés
+# Pause : tout est conservé, y compris les tableaux de bord Superset (conseillé)
+docker compose --env-file .env -f infra/docker-compose.yml --profile spark --profile cdc --profile ml --profile bi --profile airflow stop
+
+# Arrêt avec suppression des conteneurs : les volumes sont conservés, mais Superset
+# perd ses tableaux de bord (les recréer avec dashboards/superset/provision.py)
 docker compose --env-file .env -f infra/docker-compose.yml --profile spark --profile cdc --profile ml --profile bi --profile airflow down
 
 # Tout supprimer, y compris les données
@@ -116,7 +120,7 @@ docker compose --env-file .env -f infra/docker-compose.yml --profile spark --pro
 
 ## En cas de problème
 
-- `port is already allocated` : vérifier avec `netstat -ano | grep :PORT` puis
+- `port is already allocated` : vérifier avec `netstat -ano | findstr :PORT` puis
   changer le port côté PC dans `docker-compose.yml`.
 - Kafka reste `starting` : attendre le formatage du journal, puis
   `docker logs irrigationflow-kafka`.

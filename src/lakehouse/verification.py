@@ -26,6 +26,10 @@ TABLES_DELTA = [
     ("gold", "cube_region_mois"),
     ("gold", "alertes"),
     ("gold", "metriques_modele"),
+    ("bronze", "live_meteo"),
+    ("silver", "live_meteo"),
+    ("gold", "live_meteo_journalier"),
+    ("gold", "live_indicateurs"),
 ]
 
 TABLES_SERVICE = [
@@ -36,6 +40,10 @@ TABLES_SERVICE = [
     "metriques_modele",
     "kpi_region",
     "parcelles_alertees",
+    "alertes_live",
+    "suivi_live",
+    "meteo_live_journalier",
+    "kpi_live_region",
 ]
 
 

@@ -15,6 +15,7 @@ import sys
 import psycopg2
 
 sys.path.insert(0, "/projet/src/lakehouse")
+sys.path.insert(0, "/projet/src/serving")
 
 from common import (  # noqa: E402
     POSTGRES_DB,
@@ -27,6 +28,7 @@ from common import (  # noqa: E402
     session,
     url_postgres,
 )
+from indicateurs_qualite import publier_qualite  # noqa: E402
 
 TABLES = {
     "meteo_journalier": """
@@ -171,6 +173,7 @@ def main() -> None:
     exporter(spark)
     spark.stop()
     creer_vues_et_droits()
+    publier_qualite()
 
 
 if __name__ == "__main__":

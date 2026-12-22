@@ -1,26 +1,36 @@
 """Étape 7 : Silver, nettoyage, contrôle qualité et pseudonymisation.
 
-Deux tables sont produites :
-  - silver.meteo     : doublons retirés, types corrigés, valeurs hors plage
-                       écartées (et comptées dans rejected.meteo) ;
-  - silver.parcelles : dernier état de chaque parcelle, opérateur pseudonymisé.
+Tables produites :
+  - silver.meteo      : doublons retirés, types corrigés, valeurs hors plage
+                        écartées (et comptées dans rejected.meteo) ;
+  - silver.live_meteo : même traitement pour le flux live (option --live) ;
+  - silver.parcelles  : dernier état de chaque parcelle, opérateur pseudonymisé.
 
-Le contrôle Great Expectations tourne sur un échantillon (200 000 lignes) et
-les mêmes règles sont vérifiées sur toute la table par Spark. Le rapport est
-écrit dans reports/quality/silver_meteo.json.
+Les points de grille situés hors du Maroc (mer, Algérie) restent en Bronze,
+mais n'entrent pas en Silver.
+
+Great Expectations contrôle les données à l'ENTRÉE de Silver, avant le
+nettoyage : chaque règle doit être respectée par au moins 99 % des lignes.
+Au-dessous, la source est jugée défaillante et le job s'arrête. Les lignes
+isolées hors plage sont ensuite écartées par Spark. Rapports écrits dans
+reports/quality/ (silver_meteo.json et silver_live_meteo.json).
 
 Lancement :
     bash infra/spark/run.sh src/lakehouse/silver.py
+    bash infra/spark/run.sh src/lakehouse/silver.py --live
 """
 
+import argparse
 import json
 import os
+import sys
 from datetime import datetime, timezone
 
 from pyspark.sql.functions import (
     coalesce,
     col,
     concat_ws,
+    create_map,
     get_json_object,
     lit,
     lpad,
@@ -32,14 +42,41 @@ from pyspark.sql.functions import (
 )
 from pyspark.sql.window import Window
 
-from common import chemin, session
+sys.path.insert(0, "/projet/src/ingestion")
+
+from common import chemin, session  # noqa: E402
+from grille_maroc import REGIONS_DES_POINTS  # noqa: E402
 
 SEUIL_ECHANTILLON = 200_000
-SEL = "irrigationflow-sel-local"
+# Part minimale de lignes conformes exigée par Great Expectations.
+PART_CONFORME = 0.99
+FICHIER_ENV = "/projet/.env"
+
+
+def lire_sel() -> str:
+    """Lit le sel secret de la pseudonymisation : environnement, puis .env."""
+    nom = "SEL_PSEUDONYMISATION"
+    sel = os.getenv(nom, "")
+    if not sel and os.path.exists(FICHIER_ENV):
+        with open(FICHIER_ENV, encoding="utf-8") as fichier:
+            for ligne in fichier:
+                if ligne.startswith(f"{nom}="):
+                    sel = ligne.split("=", 1)[1].strip()
+    if not sel:
+        raise SystemExit(f"{nom} absent : ajouter cette ligne dans .env (voir .env.example).")
+    return sel
 
 
 def charger_meteo(spark):
     return spark.read.format("delta").load(chemin("bronze", "meteo"))
+
+
+def garder_points_maroc(df):
+    """Écarte les points hors du Maroc et pose la région réelle du point."""
+    paires = [lit(valeur) for couple in REGIONS_DES_POINTS.items() for valeur in couple]
+    return df.withColumn("region", create_map(*paires)[col("point_id")]).filter(
+        col("region").isNotNull()
+    )
 
 
 def verifier_et_nettoyer(df):
@@ -76,13 +113,16 @@ def verifier_et_nettoyer(df):
     return valide, rejete
 
 
-def rapport_great_expectations(valide, rapport_spark: dict) -> dict:
-    """Exécute Great Expectations sur un échantillon et écrit le rapport."""
+def rapport_great_expectations(entree, total: int, rapport_spark: dict) -> dict:
+    """Contrôle un échantillon des lignes d'entrée, avant tout nettoyage."""
     import great_expectations as gx
 
-    echantillon = valide.select(
+    # Échantillon réparti sur toute la table (tout est pris si elle est petite).
+    part = min(1.0, SEUIL_ECHANTILLON / max(total, 1))
+    choix = entree if part >= 1.0 else entree.sample(fraction=part, seed=42)
+    echantillon = choix.select(
         "temperature_c", "humidite_pct", "pluie_mm", "vent_kmh", "et0_mm", "humidite_sol"
-    ).limit(SEUIL_ECHANTILLON).toPandas()
+    ).toPandas()
 
     context = gx.get_context(mode="ephemeral")
     source = context.data_sources.add_pandas("pandas")
@@ -91,14 +131,14 @@ def rapport_great_expectations(valide, rapport_spark: dict) -> dict:
     batch = definition.get_batch(batch_parameters={"dataframe": echantillon})
 
     expectations = [
-        gx.expectations.ExpectColumnValuesToBeBetween(column="temperature_c", min_value=-20, max_value=60),
-        gx.expectations.ExpectColumnValuesToBeBetween(column="humidite_pct", min_value=0, max_value=100),
-        gx.expectations.ExpectColumnValuesToBeBetween(column="pluie_mm", min_value=0, max_value=500),
-        gx.expectations.ExpectColumnValuesToBeBetween(column="vent_kmh", min_value=0, max_value=250),
-        gx.expectations.ExpectColumnValuesToBeBetween(column="et0_mm", min_value=0, max_value=30),
-        gx.expectations.ExpectColumnValuesToBeBetween(column="humidite_sol", min_value=0, max_value=1),
-        gx.expectations.ExpectColumnValuesToNotBeNull(column="temperature_c"),
-        gx.expectations.ExpectColumnValuesToNotBeNull(column="humidite_sol"),
+        gx.expectations.ExpectColumnValuesToBeBetween(column="temperature_c", min_value=-20, max_value=60, mostly=PART_CONFORME),
+        gx.expectations.ExpectColumnValuesToBeBetween(column="humidite_pct", min_value=0, max_value=100, mostly=PART_CONFORME),
+        gx.expectations.ExpectColumnValuesToBeBetween(column="pluie_mm", min_value=0, max_value=500, mostly=PART_CONFORME),
+        gx.expectations.ExpectColumnValuesToBeBetween(column="vent_kmh", min_value=0, max_value=250, mostly=PART_CONFORME),
+        gx.expectations.ExpectColumnValuesToBeBetween(column="et0_mm", min_value=0, max_value=30, mostly=PART_CONFORME),
+        gx.expectations.ExpectColumnValuesToBeBetween(column="humidite_sol", min_value=0, max_value=1, mostly=PART_CONFORME),
+        gx.expectations.ExpectColumnValuesToNotBeNull(column="temperature_c", mostly=PART_CONFORME),
+        gx.expectations.ExpectColumnValuesToNotBeNull(column="humidite_sol", mostly=PART_CONFORME),
     ]
 
     details = []
@@ -108,25 +148,40 @@ def rapport_great_expectations(valide, rapport_spark: dict) -> dict:
             "regle": type(expectation).__name__,
             "colonne": getattr(expectation, "column", None),
             "succes": bool(resultat.success),
+            "part_non_conforme_pct": round(float(resultat.result.get("unexpected_percent") or 0), 4),
         })
 
     rapport = {
         "genere_le": datetime.now(timezone.utc).isoformat(),
+        "controle": "entree de Silver, avant nettoyage",
+        "part_conforme_exigee": PART_CONFORME,
         "lignes_echantillon": int(len(echantillon)),
         "regles_gx": details,
         "regles_spark_sur_toute_la_table": rapport_spark,
         "succes_gx": all(d["succes"] for d in details),
-        # Les règles GX portent sur les lignes valides ; les rejets sont un
-        # résultat normal du nettoyage, pas un échec du contrôle.
         "succes_global": all(d["succes"] for d in details),
     }
     return rapport
 
 
+def ecrire_rapport(rapport: dict, nom: str) -> None:
+    """Écrit le rapport qualité, puis arrête le job si la source est défaillante."""
+    dossier = "/projet/reports/quality"
+    os.makedirs(dossier, exist_ok=True)
+    with open(f"{dossier}/{nom}.json", "w", encoding="utf-8") as fichier:
+        json.dump(rapport, fichier, ensure_ascii=False, indent=2)
+    print(json.dumps(rapport["regles_spark_sur_toute_la_table"], indent=2))
+    print(f"Great Expectations : {'OK' if rapport['succes_global'] else 'anomalies detectees'}")
+    if not rapport["succes_global"]:
+        raise SystemExit("Controle qualite en echec : Silver n'est pas mis a jour.")
+
+
 def traiter_meteo(spark) -> None:
     brut = charger_meteo(spark)
     total_lu = brut.count()
-    df = brut.dropDuplicates(["id"]).withColumn("date", to_date("horodatage"))
+    maroc = garder_points_maroc(brut)
+    total_maroc = maroc.count()
+    df = maroc.dropDuplicates(["id"]).withColumn("date", to_date("horodatage"))
     total = df.count()
     valide, rejete = verifier_et_nettoyer(df)
     nombre_rejete = rejete.count()
@@ -134,25 +189,20 @@ def traiter_meteo(spark) -> None:
 
     rapport_spark = {
         "lignes_lues": total_lu,
-        "doublons_retires": total_lu - total,
+        "lignes_hors_maroc": total_lu - total_maroc,
+        "doublons_retires": total_maroc - total,
         "lignes_valides": nombre_valide,
         "lignes_rejetees": nombre_rejete,
     }
 
-    rapport = rapport_great_expectations(valide, rapport_spark)
-    dossier = "/projet/reports/quality"
-    os.makedirs(dossier, exist_ok=True)
-    with open(f"{dossier}/silver_meteo.json", "w", encoding="utf-8") as fichier:
-        json.dump(rapport, fichier, ensure_ascii=False, indent=2)
-    print(json.dumps(rapport_spark, indent=2))
-    print(f"Great Expectations : {'OK' if rapport['succes_global'] else 'anomalies detectees'}")
+    ecrire_rapport(rapport_great_expectations(df, total, rapport_spark), "silver_meteo")
 
-    if nombre_rejete:
-        (
-            rejete.write.format("delta").mode("overwrite")
-            .option("overwriteSchema", "true")
-            .save(chemin("rejected", "meteo"))
-        )
+    # Toujours réécrite, même vide : aucun rejet d'un calcul précédent ne reste.
+    (
+        rejete.write.format("delta").mode("overwrite")
+        .option("overwriteSchema", "true")
+        .save(chemin("rejected", "meteo"))
+    )
 
     (
         valide.withColumn("annee", year("date"))
@@ -162,6 +212,43 @@ def traiter_meteo(spark) -> None:
         .save(chemin("silver", "meteo"))
     )
     print(f"Silver meteo : {nombre_valide} lignes valides, {nombre_rejete} rejetees")
+
+
+def traiter_meteo_live(spark) -> None:
+    """Flux live : bronze.live_meteo -> silver.live_meteo, mêmes règles."""
+    brut = spark.read.format("delta").load(chemin("bronze", "live_meteo"))
+    total_lu = brut.count()
+    maroc = garder_points_maroc(brut)
+    total_maroc = maroc.count()
+
+    # Une heure est republiée à chaque cycle : la dernière version gagne.
+    fenetre = Window.partitionBy("id").orderBy(col("ingestion_ts").desc(), col("kafka_offset").desc())
+    df = (
+        maroc.withColumn("rang", row_number().over(fenetre))
+        .filter(col("rang") == 1)
+        .drop("rang")
+        .withColumn("date", to_date("horodatage"))
+        .cache()
+    )
+    total = df.count()
+    valide, rejete = verifier_et_nettoyer(df)
+    nombre_rejete = rejete.count()
+    rapport_spark = {
+        "lignes_lues": total_lu,
+        "lignes_hors_maroc": total_lu - total_maroc,
+        "anciennes_versions_retirees": total_maroc - total,
+        "lignes_valides": total - nombre_rejete,
+        "lignes_rejetees": nombre_rejete,
+    }
+    ecrire_rapport(rapport_great_expectations(df, total, rapport_spark), "silver_live_meteo")
+
+    for tableau, couche in ((rejete, "rejected"), (valide, "silver")):
+        (
+            tableau.write.format("delta").mode("overwrite")
+            .option("overwriteSchema", "true")
+            .save(chemin(couche, "live_meteo"))
+        )
+    print(f"Silver live_meteo : {total - nombre_rejete} lignes valides, {nombre_rejete} rejetees")
 
 
 def traiter_parcelles(spark) -> None:
@@ -205,10 +292,11 @@ def traiter_parcelles(spark) -> None:
     )
 
     # Pseudonymisation : on ne garde pas le nom ni le numéro en clair.
+    sel = lit(lire_sel())
     parcelles = (
         parcelles
-        .withColumn("exploitant_pseudo", sha2(concat_ws("|", col("nom_exploitant"), col("telephone"), lit(SEL)), 256))
-        .withColumn("telephone_pseudo", sha2(concat_ws("|", col("telephone"), lit(SEL)), 256))
+        .withColumn("exploitant_pseudo", sha2(concat_ws("|", col("nom_exploitant"), col("telephone"), sel), 256))
+        .withColumn("telephone_pseudo", sha2(concat_ws("|", col("telephone"), sel), 256))
         .withColumn("code_parcelle", lpad(col("id").cast("string"), 4, "0"))
         .select(
             "id", "code_parcelle", "exploitant_pseudo", "telephone_pseudo",
@@ -223,8 +311,15 @@ def traiter_parcelles(spark) -> None:
 
 
 def main() -> None:
+    parseur = argparse.ArgumentParser(description="Bronze vers Silver.")
+    parseur.add_argument("--live", action="store_true", help="traiter le flux live et les parcelles")
+    arguments = parseur.parse_args()
+
     spark = session("irrigationflow-silver")
-    traiter_meteo(spark)
+    if arguments.live:
+        traiter_meteo_live(spark)
+    else:
+        traiter_meteo(spark)
     traiter_parcelles(spark)
     spark.stop()
 

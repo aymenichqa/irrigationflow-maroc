@@ -4,8 +4,9 @@ Deux modèles sont comparés sur la même cible :
   1. régression logistique (modèle simple, de référence) ;
   2. forêt aléatoire (modèle non linéaire).
 
-Le découpage est TEMPOREL : entraînement jusqu'à fin 2023, test à partir de
-2024. On ne mélange jamais les lignes au hasard, sinon le modèle verrait le
+Le découpage est TEMPOREL : entraînement jusqu'au 24 décembre 2023, test à
+partir du 1er janvier 2024. Les 7 jours entre les deux sont écartés : leur cible
+dépend de la météo de janvier 2024, qui appartient au test. On ne mélange jamais les lignes au hasard, sinon le modèle verrait le
 futur et les scores seraient trompeurs.
 
 Métriques : AUC, F1, précision, rappel et matrice de confusion.
@@ -27,9 +28,13 @@ from pyspark.ml.classification import LogisticRegression, RandomForestClassifier
 from pyspark.ml.evaluation import BinaryClassificationEvaluator, MulticlassClassificationEvaluator
 from pyspark.ml.feature import StringIndexer, VectorAssembler
 from pyspark.ml.functions import vector_to_array
-from pyspark.sql.functions import col, when
+from pyspark.sql.functions import avg, col, count, month, sum as sum_spark, when
 
 from common import chemin, session
+
+# La cible regarde 7 jours en avant : on laisse 7 jours entre les deux périodes.
+FIN_ENTRAINEMENT = "2023-12-24"
+DEBUT_TEST = "2024-01-01"
 
 FEATURES_NUMERIQUES = [
     "surface_ha",
@@ -53,6 +58,8 @@ def preparer(spark):
     # La culture est une catégorie : StringIndexer lui donne un numéro.
     indexeur = StringIndexer(inputCol="culture", outputCol="culture_index", handleInvalid="keep")
     modele_index = indexeur.fit(donnees)
+    # Sauvegardé avec le modèle : le live doit réutiliser les mêmes numéros.
+    modele_index.write().overwrite().save(chemin("gold", "model_index_culture"))
     donnees = modele_index.transform(donnees)
 
     assembleur = VectorAssembler(
@@ -64,8 +71,8 @@ def preparer(spark):
         "date", "features", col("irrigation_necessaire").cast("double").alias("label")
     )
 
-    entrainement = donnees.filter(col("date") <= "2023-12-31")
-    test = donnees.filter(col("date") >= "2024-01-01")
+    entrainement = donnees.filter(col("date") <= FIN_ENTRAINEMENT)
+    test = donnees.filter(col("date") >= DEBUT_TEST)
     return entrainement, test
 
 
@@ -106,10 +113,39 @@ def evaluer(predictions) -> dict:
     }
 
 
+def evaluer_par_mois(predictions) -> list[dict]:
+    """Rappel et précision par mois : le score global cache les saisons."""
+    positif = when(col("prediction") == 1, 1).otherwise(0)
+    vrai_positif = when((col("prediction") == 1) & (col("label") == 1), 1).otherwise(0)
+    lignes = (
+        predictions.groupBy(month("date").alias("mois"))
+        .agg(
+            count("*").alias("lignes"),
+            avg("label").alias("part_besoin"),
+            sum_spark("label").alias("besoins"),
+            sum_spark(positif).alias("alertes"),
+            sum_spark(vrai_positif).alias("trouves"),
+        )
+        .orderBy("mois")
+        .collect()
+    )
+    return [
+        {
+            "mois": l["mois"],
+            "lignes_test": l["lignes"],
+            "part_besoin": round(l["part_besoin"], 4),
+            "rappel": round(l["trouves"] / l["besoins"], 4) if l["besoins"] else None,
+            "precision": round(l["trouves"] / l["alertes"], 4) if l["alertes"] else None,
+        }
+        for l in lignes
+    ]
+
+
 def entrainer(nom, modele, entrainement, test):
     modele_entraine = modele.fit(entrainement)
     predictions = modele_entraine.transform(test)
     metriques = evaluer(predictions)
+    metriques["par_mois"] = evaluer_par_mois(predictions)
     metriques["modele"] = nom
     print(f"{nom} : {json.dumps(metriques, ensure_ascii=False)}")
 
@@ -125,6 +161,10 @@ def entrainer(nom, modele, entrainement, test):
             mlflow.log_param("modele", nom)
             mlflow.log_param("seuil_deficit_mm", 25)
             mlflow.log_param("seuil_humidite_sol", 0.15)
+            mlflow.log_param("fin_entrainement", FIN_ENTRAINEMENT)
+            mlflow.log_param("debut_test", DEBUT_TEST)
+            # Le modèle est sauvegardé dans Gold ; MLflow garde son emplacement.
+            mlflow.log_param("emplacement_modele", chemin("gold", f"model_{nom}"))
             for cle, valeur in metriques["matrice_confusion"].items():
                 mlflow.log_metric(cle, valeur)
         print(f"MLflow : run {nom} enregistre")
@@ -137,7 +177,8 @@ def entrainer(nom, modele, entrainement, test):
 def main() -> None:
     spark = session("irrigationflow-ml")
     entrainement, test = preparer(spark)
-    print(f"Entrainement : {entrainement.count()} lignes, test : {test.count()} lignes")
+    lignes_entrainement = entrainement.count()
+    print(f"Entrainement : {lignes_entrainement} lignes, test : {test.count()} lignes")
 
     # Régression logistique : rapide et interprétable, sert de référence.
     logistique = LogisticRegression(maxIter=50, regParam=0.1, labelCol="label")
@@ -150,7 +191,8 @@ def main() -> None:
     resultats = {
         "genere_le": datetime.now(timezone.utc).isoformat(),
         "cible": "irrigation necessaire dans les 7 prochains jours",
-        "decoupage": "entrainement <= 2023-12-31, test >= 2024-01-01",
+        "decoupage": f"entrainement <= {FIN_ENTRAINEMENT}, test >= {DEBUT_TEST}",
+        "lignes_entrainement": lignes_entrainement,
         "modeles": [metriques_log, metriques_foret],
     }
     os.makedirs("/projet/reports", exist_ok=True)

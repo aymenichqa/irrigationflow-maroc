@@ -3,3 +3,4 @@ pandas
 pyarrow
 kafka-python
 psycopg2-binary
+tzdata

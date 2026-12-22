@@ -18,6 +18,8 @@ import argparse
 import shutil
 import sys
 
+import os
+
 from pyspark.sql.functions import (
     col,
     from_json,
@@ -56,6 +58,8 @@ SCHEMA_METEO = StructType([
     StructField("ingestion_ts", StringType()),
 ])
 
+TOPIC_METEO_LIVE = os.getenv("TOPIC_METEO_LIVE", "meteo.live")
+
 
 def lire_kafka(spark, topic: str):
     return (
@@ -69,10 +73,9 @@ def lire_kafka(spark, topic: str):
     )
 
 
-def traiter_meteo(spark) -> None:
-    brut = lire_kafka(spark, TOPIC_METEO)
-
-    tableau = (
+def tableau_meteo(brut):
+    """Transforme les messages Kafka météo en colonnes Bronze."""
+    return (
         brut.select(
             col("value").cast("string").alias("raw_message"),
             col("topic").alias("kafka_topic"),
@@ -104,6 +107,10 @@ def traiter_meteo(spark) -> None:
         )
     )
 
+
+def traiter_meteo(spark) -> None:
+    brut = lire_kafka(spark, TOPIC_METEO)
+    tableau = tableau_meteo(brut)
     requete = (
         tableau.writeStream.format("delta")
         .option("checkpointLocation", chemin("checkpoints", "bronze_meteo"))
@@ -113,6 +120,21 @@ def traiter_meteo(spark) -> None:
     )
     requete.awaitTermination()
     print(f"Bronze meteo : {spark.read.format('delta').load(chemin('bronze', 'meteo')).count()} lignes")
+
+
+def traiter_meteo_live(spark) -> None:
+    """Flux live uniquement : topic meteo.live -> bronze/live_meteo."""
+    brut = lire_kafka(spark, TOPIC_METEO_LIVE)
+    tableau = tableau_meteo(brut)
+    requete = (
+        tableau.writeStream.format("delta")
+        .option("checkpointLocation", chemin("checkpoints", "bronze_live_meteo"))
+        .outputMode("append")
+        .trigger(availableNow=True)
+        .start(chemin("bronze", "live_meteo"))
+    )
+    requete.awaitTermination()
+    print(f"Bronze live meteo : {spark.read.format('delta').load(chemin('bronze', 'live_meteo')).count()} lignes")
 
 
 def traiter_parcelles(spark) -> None:
@@ -151,6 +173,7 @@ def traiter_parcelles(spark) -> None:
 def main() -> None:
     parseur = argparse.ArgumentParser(description="Kafka vers Bronze (Delta).")
     parseur.add_argument("--reset", action="store_true", help="efface Bronze et les checkpoints")
+    parseur.add_argument("--live", action="store_true", help="traiter meteo.live et les changements de parcelles")
     arguments = parseur.parse_args()
 
     if arguments.reset:
@@ -159,7 +182,10 @@ def main() -> None:
         print("Bronze et checkpoints effaces.")
 
     spark = session("irrigationflow-bronze")
-    traiter_meteo(spark)
+    if arguments.live:
+        traiter_meteo_live(spark)
+    else:
+        traiter_meteo(spark)
     traiter_parcelles(spark)
     spark.stop()
 

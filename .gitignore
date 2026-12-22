@@ -22,3 +22,9 @@ derby.log
 mlruns/
 # Logs de travail
 data/cache/*.log
+
+# Notes de préparation de l'équipe
+/notes_equipe/
+
+# Fichiers temporaires de Word et PowerPoint
+~$*
