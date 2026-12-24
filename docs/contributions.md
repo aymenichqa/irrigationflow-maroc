@@ -2,6 +2,8 @@
 
 Projet **IrrigationFlow Maroc**, module « Processus Décisionnel BigData » (EMSI),
 année universitaire 2026-2027.
+
+Projet encadré par Mme Lamiaa Karim.
 Trinôme : Ichqarrane Aymen, Moutchou Ihssane, Boujrada Youness.
 
 | Membre | Périmètre principal | Contributions détaillées |

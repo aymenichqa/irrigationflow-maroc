@@ -1,3 +1,5 @@
+![Logo de l'EMSI](docs/logo_emsi.png)
+
 # IrrigationFlow Maroc
 
 Plateforme décisionnelle Big Data d'aide à l'irrigation et d'alerte de stress
@@ -5,6 +7,8 @@ hydrique pour l'agriculture marocaine.
 
 Projet réalisé en trinôme dans le cadre du module « Processus Décisionnel BigData »
 (EMSI), année universitaire 2026-2027.
+
+**Encadré par** : Mme Lamiaa Karim.
 
 ## L'idée en quelques lignes
 
@@ -289,7 +293,7 @@ docker exec irrigationflow-postgres psql -U irrigation -d irrigationflow -c "SEL
 | `src/serving/` | export Gold vers PostgreSQL, rôles, effacement |
 | `dashboards/` | provisioning Superset et Grafana |
 | `governance/` | catalogue de données et registre RGPD |
-| `reports/` | rapport du projet (PDF), schéma, captures, contrôles de qualité et scores des modèles |
+| `reports/` | rapport du projet (PDF), diapositives de soutenance, schéma, captures, contrôles de qualité et scores des modèles |
 
 ## Source des données
 
